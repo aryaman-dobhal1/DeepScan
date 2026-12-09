@@ -21,7 +21,7 @@ uniform sampler2D uImg;
 uniform sampler2D uHeat;
 uniform float uGrid;
 uniform vec4 uRect;      // analysed square: x, y, w, h in uv (y up)
-uniform float uSafe, uDev, uHeatAmt, uWipe, uTime;
+uniform float uSafe, uDev, uHeatAmt, uWipe, uTime, uFill;
 uniform vec3 uInk;
 
 float hash(vec2 p) { p = fract(p * vec2(443.897, 441.423)); p += dot(p, p.yx + 19.19); return fract((p.x + p.y) * p.x); }
@@ -80,13 +80,20 @@ void main() {
   float dist = abs(fract(lv - 0.5) - 0.5);
   float line = 1.0 - smoothstep(fw * 0.6, fw * 1.6, dist);
   line *= smoothstep(0.15, 0.3, h) * (0.45 + 0.55 * h);
-  vec3 heated = mix(tint, uInk * 0.9, line);
+  vec3 contours = mix(tint, uInk * 0.9, line);
+  // Filled view: a continuous field, strongest areas most saturated
+  vec3 field = mix(base * (1.0 - 0.25 * h), uInk, smoothstep(0.05, 1.0, h) * 0.62);
+  vec3 heated = mix(contours, field, uFill);
 
-  gl_FragColor = vec4(mix(base, heated, shown * inside), 1.0);
+  vec3 col2 = mix(base, heated, shown * inside);
+  // A soft lens vignette while the print sits under the safelight
+  float vig = dot(vUv - 0.5, vUv - 0.5);
+  col2 *= 1.0 - uSafe * vig * 0.9;
+  gl_FragColor = vec4(col2, 1.0);
 }
 `
 
-const Print = forwardRef(function Print({ source, width, height, rect, maxHeight = '70vh', className = '', children }, ref) {
+const Print = forwardRef(function Print({ source, width, height, rect, maxHeight = '70vh', className = '', view, children, ...rest }, ref) {
   const wrap = useRef(null)
   const canvasRef = useRef(null)
   const gl = useRef(null)
@@ -112,6 +119,16 @@ const Print = forwardRef(function Print({ source, width, height, rect, maxHeight
       g.mat.uniforms.uGrid.value = grid
     },
     get element() { return wrap.current },
+    /** Render at a higher resolution while zoomed in, so the photo stays sharp. */
+    setDetail(zoom) {
+      const g = gl.current
+      if (!g || !wrap.current) return
+      const box = wrap.current.getBoundingClientRect()
+      const cap = 4096 / Math.max(box.width, box.height, 1)
+      g.renderer.setPixelRatio(Math.min(Math.min(window.devicePixelRatio, 2) * zoom, cap))
+      g.renderer.setSize(box.width, box.height, false)
+      g.dirty = true
+    },
   }))
 
   useEffect(() => {
@@ -141,6 +158,7 @@ const Print = forwardRef(function Print({ source, width, height, rect, maxHeight
         uHeatAmt: { value: 0 },
         uWipe: { value: 1 },
         uTime: { value: 0 },
+        uFill: { value: 0 },
         uInk: { value: new Color('#d62839') },
       },
     })
@@ -150,6 +168,7 @@ const Print = forwardRef(function Print({ source, width, height, rect, maxHeight
     gl.current = { renderer, mat, heat, img }
 
     const fit = () => {
+      if (!wrap.current) return
       const box = wrap.current.getBoundingClientRect()
       renderer.setSize(box.width, box.height, false)
       if (gl.current) gl.current.dirty = true
@@ -165,7 +184,7 @@ const Print = forwardRef(function Print({ source, width, height, rect, maxHeight
       // Grain only moves while the print is still developing; afterwards render on demand
       const still = u.uDev.value >= 1 && u.uSafe.value <= 0
       if (!still) u.uTime.value = t / 1000
-      const key = [u.uSafe.value, u.uDev.value, u.uHeatAmt.value, u.uWipe.value, still ? 0 : u.uTime.value, u.uHeat.value.id, u.uInk.value.getHex()].join()
+      const key = [u.uSafe.value, u.uDev.value, u.uHeatAmt.value, u.uWipe.value, u.uFill.value, still ? 0 : u.uTime.value, u.uHeat.value.id, u.uInk.value.getHex()].join()
       if (key === last && !gl.current.dirty) return
       last = key
       gl.current.dirty = false
@@ -202,11 +221,17 @@ const Print = forwardRef(function Print({ source, width, height, rect, maxHeight
   return (
     <div
       ref={wrap}
+      {...rest}
       className={`print ${className}`}
       style={{ aspectRatio: `${width} / ${height}`, '--ar': width / height, '--print-max': maxHeight }}
     >
-      <canvas ref={canvasRef} aria-hidden="true" />
-      {children}
+      <div
+        className="print-stage"
+        style={view ? { transform: `translate(${view.x}px, ${view.y}px) scale(${view.z})` } : undefined}
+      >
+        <canvas ref={canvasRef} aria-hidden="true" />
+        {children}
+      </div>
     </div>
   )
 })

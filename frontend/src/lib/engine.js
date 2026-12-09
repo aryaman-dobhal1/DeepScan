@@ -75,8 +75,8 @@ export async function spectrum(source, w, h) {
   const rgba = capture(source, w, h, 256)
   const gray = new Float32Array(256 * 256)
   for (let i = 0; i < gray.length; i++) gray[i] = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2]
-  const { spectrum } = await call('spectrum', { gray }, null, [gray.buffer])
-  return spectrum
+  const { log, lin } = await call('spectrum', { gray }, null, [gray.buffer])
+  return { log, lin }
 }
 
 /** Verdict bands. The model is confident on most images, so the middle band is narrow but real. */

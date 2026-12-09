@@ -173,11 +173,16 @@ function spectrum(gray, n = 256) {
     const k = sy * n + sx
     mag[y * n + x] = Math.log1p(Math.hypot(re[k], im[k]))
   }
-  const sorted = Float64Array.from(mag).sort()
-  const lo = sorted[Math.floor(sorted.length * 0.02)], hi = sorted[Math.floor(sorted.length * 0.999)]
-  const out = new Uint8ClampedArray(n * n)
-  for (let k = 0; k < out.length; k++) out[k] = Math.max(0, Math.min(255, ((mag[k] - lo) / (hi - lo)) * 255))
-  return out
+  const norm = (arr, loQ, hiQ) => {
+    const sorted = Float64Array.from(arr).sort()
+    const lo = sorted[Math.floor(sorted.length * loQ)], hi = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * hiQ))]
+    const out = new Uint8ClampedArray(n * n)
+    for (let k = 0; k < out.length; k++) out[k] = Math.max(0, Math.min(255, ((arr[k] - lo) / (hi - lo || 1)) * 255))
+    return out
+  }
+  // Log view shows structure across the whole range; the linear view shows only the strongest peaks
+  const lin = mag.map((v) => Math.expm1(v))
+  return { log: norm(mag, 0.02, 0.999), lin: norm(lin, 0, 0.9995) }
 }
 
 self.onmessage = async ({ data }) => {
@@ -193,7 +198,7 @@ self.onmessage = async ({ data }) => {
       await load(id)
       post({ id, type: 'done', map: await explain(id, data.image, data.base), grid: GRID })
     } else if (type === 'spectrum') {
-      post({ id, type: 'done', spectrum: spectrum(data.gray) })
+      post({ id, type: 'done', ...spectrum(data.gray) })
     }
   } catch (e) {
     post({ id, type: 'error', message: String(e?.message || e) })

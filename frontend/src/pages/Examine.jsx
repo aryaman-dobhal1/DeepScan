@@ -1,21 +1,21 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import gsap from 'gsap'
-import Stamp from '../components/Stamp'
-import GreaseRing from '../components/GreaseRing'
 import Spectrum from '../components/Spectrum'
+import Home from '../components/Home'
 import { analysedRect, capture, device, explain, formatScore, loadDetector, score, sigmoid, spectrum, verdictOf } from '../lib/engine'
 import { focus, hotspot, regionName, sentence, supportMap } from '../lib/explain'
-import { MediaError, SAMPLES, clock, fileKind, openImage, sampleVideo } from '../lib/media'
-import { addCase, thumb } from '../lib/caselog'
+import { MediaError, clock, fileKind, openImage, sampleVideo } from '../lib/media'
+import { addCase, getCase, packBytes, thumb, unpackBytes } from '../lib/caselog'
+import { describe } from '../lib/info'
+import { setMood } from '../lib/mood'
 
 // three.js only loads once a print is on the table; it is fetched while the visitor reads the intro
-const loadPrint = () => import('../components/Print')
-const Print = lazy(loadPrint)
-if (typeof window !== 'undefined') (window.requestIdleCallback || setTimeout)(() => loadPrint())
+const loadInspector = () => import('../components/Inspector')
+const Inspector = lazy(loadInspector)
+if (typeof window !== 'undefined') (window.requestIdleCallback || setTimeout)(() => loadInspector())
 
-const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
-const STAMP = { ai: 'Made by AI', camera: 'Camera photo', unclear: 'Undecided' }
+export const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
 const HEADLINE = {
   ai: 'This face was most likely made by a generator.',
   camera: 'This looks like a real camera photo.',
@@ -31,28 +31,50 @@ const STEPS = [
   { key: 'freq', label: 'Reading the frequency fingerprint' },
 ]
 
+/** Evidence for one picture: where the detector looked, in the words of the verdict. */
+function evidenceFrom(map, grid, base, verdict) {
+  const support = supportMap(map, verdict)
+  const spot = hotspot(support, grid)
+  const concentrated = focus(support) > 0.5
+  return { map, grid, base, support, spot, concentrated, text: sentence(verdict, regionName(spot.index, grid), concentrated) }
+}
+
+/** 256² → 128² by averaging, so a spectrum fits comfortably in the case log. */
+function half(a) {
+  const n = Math.sqrt(a.length), m = n / 2
+  const out = new Uint8ClampedArray(m * m)
+  for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) {
+    const i = 2 * y * n + 2 * x
+    out[y * m + x] = (a[i] + a[i + 1] + a[i + n] + a[i + n + 1]) / 4
+  }
+  return out
+}
+
 export default function Examine() {
   const [phase, setPhase] = useState('table') // table | dark | result | error
-  const [media, setMedia] = useState(null) // { el, w, h, name, kind, frames?, sample? }
+  const [media, setMedia] = useState(null) // { el, w, h, name, kind, frames?, sample?, info?, preset? }
   const [steps, setSteps] = useState({})
-  const [loupe, setLoupe] = useState(null)
+  const [sweep, setSweep] = useState(null)
   const [result, setResult] = useState(null)
   const [error, setError] = useState(null)
   const [dragging, setDragging] = useState(false)
-  const [wipe, setWipe] = useState(100)
-  const [shown, setShown] = useState(null) // the frame on the print, for videos
+  const [frame, setFrame] = useState(0) // which video frame is on the print
+  const [busyFrame, setBusyFrame] = useState(null)
 
-  const printRef = useRef(null)
+  const insp = useRef(null)
   const fromRect = useRef(null)
   const sideRef = useRef(null)
-  const stampRef = useRef(null)
-  const ringRef = useRef(null)
   const run = useRef(0)
+  const location = useLocation()
+  const navigate = useNavigate()
 
   const step = (key, patch) => setSteps((s) => ({ ...s, [key]: { ...s[key], ...patch } }))
 
   const lightsOff = (on) => document.documentElement.classList.toggle('lights-off', on)
-  useEffect(() => () => lightsOff(false), [])
+  useEffect(() => () => { lightsOff(false); setMood('table') }, [])
+  useEffect(() => {
+    setMood(phase === 'dark' ? 'dark' : phase === 'result' && result ? result.verdict : 'table')
+  }, [phase, result])
 
   /** Open a file or sample, then hand it to the darkroom. */
   const begin = useCallback(async (input, originEl) => {
@@ -62,18 +84,23 @@ export default function Examine() {
       let m
       if (input.sample) {
         m = { ...(await openImage(input.sample.src, 'Sample print')), sample: input.sample }
+        m.info = await describe(null, m.w, m.h, { name: 'Sample print', type: 'JPEG' })
       } else {
-        const kind = fileKind(input.file)
-        if (!kind) throw new MediaError('DeepScan reads photos (JPG, PNG, WebP) and videos (MP4, WebM).')
-        const url = URL.createObjectURL(input.file)
-        if (kind === 'image') m = await openImage(url, input.file.name)
-        else {
-          setPhase('dark'); lightsOff(true)
-          m = await sampleVideo(url, input.file.name, 12, (i, n) => step('read', { detail: `Pulling frame ${i} of ${n}` }))
+        const file = input.file
+        const kind = fileKind(file)
+        if (!kind) throw new MediaError(`“${file.name}” isn’t a photo or video. DeepScan reads JPG, PNG, WebP, MP4 and WebM.`)
+        const url = URL.createObjectURL(file)
+        if (kind === 'image') {
+          m = await openImage(url, file.name)
+          m.info = await describe(file, m.w, m.h)
+        } else {
+          setSteps({}); setMedia(null); setPhase('dark'); lightsOff(true)
+          m = await sampleVideo(url, file.name, 12, (i, n) => step('read', { detail: `Pulling frame ${i} of ${n}` }))
           m.el = m.frames[0].el
+          m.info = await describe(file, m.w, m.h, { duration: clock(m.duration, m.duration < 20) })
         }
       }
-      setSteps({}); setResult(null); setLoupe(null); setWipe(100); setShown(null)
+      setSteps({}); setResult(null); setSweep(null); setFrame(0)
       setMedia(m)
       setPhase('dark')
       lightsOff(true)
@@ -84,12 +111,29 @@ export default function Examine() {
     }
   }, [])
 
+  // Reopen a case from the log: its stored print and evidence go straight back on the table
+  useEffect(() => {
+    const id = location.state?.reopen
+    if (!id) return
+    navigate('.', { replace: true, state: null })
+    const c = getCase(id)
+    if (!c?.print) return setError('That case was saved without its print, so it can’t be reopened. Examine the file again.')
+    ;(async () => {
+      const m = await openImage(c.print, c.name)
+      const spec = c.spectrum && { log: unpackBytes(c.spectrum.log), lin: unpackBytes(c.spectrum.lin) }
+      const ev = c.map ? evidenceFrom(c.map, c.grid, c.base, c.verdict) : null
+      setSteps({}); setResult(null); setFrame(0)
+      setMedia({ ...m, kind: 'image', reopened: c, info: c.info, preset: { p: c.p, verdict: c.verdict, ev: { 0: ev }, spectrum: spec, seconds: c.seconds, device: c.device, timeline: c.frames } })
+      setPhase('dark')
+    })()
+  }, [location.state]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // The examination itself. Runs once the print is mounted in the darkroom.
   useEffect(() => {
     if (phase !== 'dark' || !media || result) return
     const id = ++run.current
     const live = () => run.current === id
-    const u = () => printRef.current?.uniforms
+    const u = () => insp.current?.uniforms
     const t0 = performance.now()
 
     ;(async () => {
@@ -97,9 +141,21 @@ export default function Examine() {
         // Lights off, blank paper in the tray (three.js may still be arriving)
         while (!u() && live()) await new Promise((r) => requestAnimationFrame(r))
         if (!live()) return
+
+        if (media.preset) {
+          const ev = media.preset.ev[0]
+          u().uInk.value.set(INK[media.preset.verdict])
+          if (ev) insp.current.setHeat(ev.support, ev.grid)
+          u().uSafe.value = 0.6; u().uDev.value = 0.4
+          setResult({ ...media.preset, frames: null })
+          setPhase('result')
+          return
+        }
+
+        lightsOff(true)
         const un = u()
         un.uSafe.value = 1; un.uDev.value = 0; un.uHeatAmt.value = 0
-        if (fromRect.current && !reduced()) flipFrom(printRef.current.element, fromRect.current)
+        if (fromRect.current && !reduced()) flipFrom(insp.current.element, fromRect.current)
 
         step('load', { state: 'active' })
         const tl = performance.now()
@@ -112,33 +168,34 @@ export default function Examine() {
         // Score: one image, or every sampled frame of a video
         step('read', { state: 'active' })
         const tr = performance.now()
-        let key = media.el, frames = null, base
+        let key = media.el, frames = null, base, pick = 0
         if (media.kind === 'video') {
           const caps = media.frames.map((f) => capture(f.el, media.w, media.h))
           const out = []
           for (let i = 0; i < caps.length; i += 4) {
             out.push(...(await score(caps.slice(i, i + 4))))
+            if (!live()) return
             step('read', { detail: `${Math.min(i + 4, caps.length)} of ${caps.length} frames` })
           }
-          frames = media.frames.map((f, i) => ({ ...f, logit: out[i], p: sigmoid(out[i]) }))
           const sorted = [...out].sort((a, b) => a - b)
           const median = sorted[Math.floor(sorted.length / 2)]
           // Show the frame that best represents the verdict
           const vd = verdictOf(sigmoid(median))
-          const pick = vd === 'ai' ? out.indexOf(Math.max(...out)) : vd === 'camera' ? out.indexOf(Math.min(...out)) : out.indexOf(median)
+          pick = vd === 'ai' ? out.indexOf(Math.max(...out)) : vd === 'camera' ? out.indexOf(Math.min(...out)) : out.indexOf(median)
+          frames = {
+            list: media.frames.map((f, i) => ({ ...f, logit: out[i], p: sigmoid(out[i]) })),
+            pick, median, short: media.duration < 20, duration: media.duration,
+          }
           key = media.frames[pick].el
           base = out[pick]
-          frames.pick = pick
-          frames.median = median
-          frames.short = media.duration < 20
-          setShown(key)
+          setFrame(pick)
         } else {
           ;[base] = await score([capture(key, media.w, media.h)])
         }
         if (!live()) return
         const pOverall = sigmoid(frames ? frames.median : base)
         const verdict = verdictOf(pOverall)
-        step('read', { state: 'done', ms: performance.now() - tr, detail: `${frames ? `Middle of ${frames.length} frames: ` : ''}AI score ${formatScore(pOverall)}. ${{ ai: 'Looks generated', camera: 'Looks like a camera photo', unclear: 'Undecided' }[verdict]}, now finding out why.` })
+        step('read', { state: 'done', ms: performance.now() - tr, detail: `${frames ? `Middle of ${frames.list.length} frames: ` : ''}AI score ${formatScore(pOverall)}. ${{ ai: 'Looks generated', camera: 'Looks like a camera photo', unclear: 'Undecided' }[verdict]}, now finding out why.` })
         gsap.to(u().uDev, { value: 0.18, duration: 0.6 })
         u().uInk.value.set(INK[verdict])
 
@@ -147,14 +204,14 @@ export default function Examine() {
         const ts = performance.now()
         const { map, grid } = await explain(capture(key, media.w, media.h), base, (e) => {
           if (!live()) return
-          printRef.current?.setHeat(supportMap(e.map, verdict), e.grid)
-          setLoupe({ r: e.window[0], c: e.window[1], grid: e.grid })
-          step('sweep', { detail: `${e.done} of ${e.total} areas` })
+          insp.current?.setHeat(supportMap(e.map, verdict), e.grid)
+          setSweep({ r: e.window[0], c: e.window[1], grid: e.grid })
+          step('sweep', { detail: `${e.done} of ${e.total} positions` })
           gsap.to(u().uDev, { value: 0.18 + 0.72 * (e.done / e.total), duration: 0.5, ease: 'power1.out' })
           gsap.to(u().uHeatAmt, { value: 0.35, duration: 0.4 })
         })
         if (!live()) return
-        setLoupe(null)
+        setSweep(null)
         step('sweep', { state: 'done', ms: performance.now() - ts })
 
         step('freq', { state: 'active' })
@@ -163,24 +220,25 @@ export default function Examine() {
         if (!live()) return
         step('freq', { state: 'done', ms: performance.now() - tf })
 
-        const support = supportMap(map, verdict)
-        printRef.current.setHeat(support, grid)
-        const spot = hotspot(support, grid)
-        const concentrated = focus(support) > 0.5
+        const ev = evidenceFrom(map, grid, base, verdict)
+        insp.current.setHeat(ev.support, grid)
         const res = {
-          concentrated,
-          p: pOverall,
-          verdict,
-          support,
-          grid,
-          spot,
-          text: sentence(verdict, regionName(spot.index, grid), concentrated),
-          spectrum: spec,
-          frames,
+          p: pOverall, verdict, spectrum: spec, frames,
+          ev: { [pick]: ev },
           seconds: (performance.now() - t0) / 1000,
+          device,
         }
-        addCase({ name: media.name, kind: media.kind, p: pOverall, verdict, thumb: thumb(key, media.w, media.h) })
-        res.key = key
+        const tw = Math.round((640 * media.w) / Math.max(media.w, media.h)), th = Math.round((640 * media.h) / Math.max(media.w, media.h))
+        addCase({
+          name: media.name, kind: media.kind, p: pOverall, verdict,
+          thumb: thumb(key, media.w, media.h, 160),
+          print: thumb(key, media.w, media.h, 640, 0.82), pw: tw, ph: th,
+          map: Array.from(map, (v) => +v.toFixed(4)), grid, base,
+          spectrum: { log: packBytes(half(spec.log)), lin: packBytes(half(spec.lin)) },
+          seconds: res.seconds, device, info: media.info,
+          frames: frames && frames.list.map((f) => ({ t: +f.t.toFixed(2), p: +f.p.toFixed(5) })),
+          sample: media.sample?.id,
+        })
 
         const wait = MIN_DARK_MS - (performance.now() - t0)
         if (wait > 0) await new Promise((r) => setTimeout(r, wait))
@@ -205,31 +263,65 @@ export default function Examine() {
   // Lights back on: the one orchestrated moment
   useLayoutEffect(() => {
     if (phase !== 'result' || !result) return
-    const un = printRef.current.uniforms
+    const un = insp.current?.uniforms
+    if (!un) return
     const quick = reduced()
     lightsOff(false)
+    const hasHeat = !!result.ev[frame]
     const tl = gsap.timeline()
     tl.to(un.uSafe, { value: 0, duration: quick ? 0 : 0.9, ease: 'power2.inOut' }, 0)
       .to(un.uDev, { value: 1, duration: quick ? 0 : 1.1, ease: 'power2.out' }, 0)
-      .to(un.uHeatAmt, { value: 1, duration: quick ? 0 : 1.0, ease: 'power2.out' }, quick ? 0 : 0.5)
-    if (!quick) {
-      tl.from(stampRef.current, { scale: 2.4, opacity: 0, rotate: -18, duration: 0.32, ease: 'power4.in' }, 1.15)
-        .to(printRef.current.element, { keyframes: [{ y: 3, duration: 0.05 }, { y: 0, duration: 0.18, ease: 'power2.out' }] }, 1.47)
-        .add(() => ringRef.current?.draw(), 1.6)
-        .from(sideRef.current.querySelectorAll('[data-reveal]'), { opacity: 0, y: 14, duration: 0.6, stagger: 0.07, ease: 'power3.out' }, 1.25)
-    } else ringRef.current?.draw(true)
+      .to(un.uHeatAmt, { value: hasHeat ? 1 : 0, duration: quick ? 0 : 1.0, ease: 'power2.out' }, quick ? 0 : 0.5)
+    const stamp = insp.current.stamp
+    if (!quick && stamp) {
+      tl.from(stamp, { scale: 2.4, opacity: 0, rotate: -18, duration: 0.32, ease: 'power4.in' }, 1.15)
+        .to(insp.current.element, { keyframes: [{ y: 3, duration: 0.05 }, { y: 0, duration: 0.18, ease: 'power2.out' }] }, 1.47)
+        .add(() => insp.current?.ring?.draw(), 1.6)
+        .from(sideRef.current.querySelectorAll('[data-reveal]'), { opacity: 0, y: 14, duration: 0.6, stagger: 0.07, ease: 'power3.out', clearProps: 'all' }, 1.25)
+    } else tl.add(() => insp.current?.ring?.draw(true))
     return () => tl.kill()
-  }, [phase, result])
+  }, [phase, result]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    const un = printRef.current?.uniforms
-    if (un && phase === 'result') un.uWipe.value = wipe / 100
-  }, [wipe, phase])
+  // Video: put another frame on the print. Its evidence shows only if that frame has been explained.
+  const showFrame = (i) => {
+    if (!result?.frames) return
+    setFrame(i)
+    const u = insp.current?.uniforms
+    const ev = result.ev[i]
+    if (!u) return
+    if (ev) { insp.current.setHeat(ev.support, ev.grid); u.uHeatAmt.value = 1; requestAnimationFrame(() => insp.current?.ring?.draw(true)) }
+    else u.uHeatAmt.value = 0
+  }
+
+  const explainFrame = async (i) => {
+    const f = result.frames.list[i]
+    const u = insp.current.uniforms
+    const id = run.current
+    setBusyFrame({ i, done: 0, total: 16 })
+    u.uHeatAmt.value = 0.35
+    try {
+      const { map, grid } = await explain(capture(f.el, media.w, media.h), f.logit, (e) => {
+        if (run.current !== id) return
+        insp.current?.setHeat(supportMap(e.map, result.verdict), e.grid)
+        setSweep({ r: e.window[0], c: e.window[1], grid: e.grid })
+        setBusyFrame({ i, done: e.done, total: e.total })
+      })
+      if (run.current !== id) return
+      const ev = evidenceFrom(map, grid, f.logit, result.verdict)
+      setResult((r) => ({ ...r, ev: { ...r.ev, [i]: ev } }))
+      insp.current.setHeat(ev.support, grid)
+      gsap.to(u.uHeatAmt, { value: 1, duration: 0.5 })
+      requestAnimationFrame(() => insp.current?.ring?.draw())
+    } finally {
+      setSweep(null); setBusyFrame(null)
+    }
+  }
 
   const reset = () => {
     run.current++
     lightsOff(false)
-    setPhase('table'); setMedia(null); setResult(null); setSteps({}); setError(null)
+    setPhase('table'); setMedia(null); setResult(null); setSteps({}); setError(null); setBusyFrame(null)
+    window.scrollTo({ top: 0 })
   }
 
   // Drop anywhere on the table
@@ -252,44 +344,42 @@ export default function Examine() {
     }
   }, [phase, begin])
 
+  const shownEl = result?.frames ? result.frames.list[frame].el : media?.el
+  const ev = result?.ev[frame] || null
+  const view = useMemo(() => result && { verdict: result.verdict, ...(ev || { map: null, support: null, concentrated: false }) }, [result, ev])
+
   if (phase === 'table' || (!media && phase !== 'error'))
-    return <Table onPick={begin} error={error} dragging={dragging} busy={phase === 'dark'} steps={steps} />
+    return <Home onPick={begin} error={error} dragging={dragging} busy={phase === 'dark'} steps={steps} />
 
   const rect = media ? analysedRect(media.w, media.h) : null
   return (
     <main className={`exam is-${phase}`}>
+      <header className="report-head">
+        <p className="mark-print">DeepScan examination report</p>
+        <p>{media?.name}, examined {new Date().toLocaleString()}</p>
+      </header>
       <div className="exam-print">
-        <Suspense fallback={null}>
-        {media && (
-          <Print ref={printRef} source={shown || media.el} width={media.w} height={media.h} rect={rect}>
-            <div
-              className="print-square"
-              style={{ left: `${(rect.x / media.w) * 100}%`, top: `${(rect.y / media.h) * 100}%`, width: `${(rect.s / media.w) * 100}%`, height: `${(rect.s / media.h) * 100}%` }}
-            >
-              {loupe && (
-                <span
-                  className="loupe"
-                  style={{ left: `${(loupe.c / loupe.grid) * 100}%`, top: `${(loupe.r / loupe.grid) * 100}%`, width: `${(2 / loupe.grid) * 100}%`, height: `${(2 / loupe.grid) * 100}%` }}
-                />
-              )}
-              {result?.concentrated && <GreaseRing ref={ringRef} x={result.spot.x} y={result.spot.y} color={INK[result.verdict]} />}
-            </div>
-            {result && <Stamp ref={stampRef} color={INK[result.verdict]}>{STAMP[result.verdict]}</Stamp>}
-          </Print>
-        )}
+        <Suspense fallback={<div className="print-placeholder" style={{ aspectRatio: media ? `${media.w} / ${media.h}` : '1' }} />}>
+          {media && (
+            <Inspector
+              ref={insp}
+              source={shownEl || media.el}
+              width={media.w}
+              height={media.h}
+              rect={rect}
+              result={phase === 'result' ? view : null}
+              sweep={sweep}
+              label={`${media.name}${result ? `, stamped ${result.verdict === 'ai' ? 'made by AI' : result.verdict === 'camera' ? 'camera photo' : 'undecided'}` : ''}`}
+            />
+          )}
         </Suspense>
-        {phase === 'result' && (
-          <label className="wipe">
-            <span>Evidence</span>
-            <input type="range" min="0" max="100" value={wipe} onChange={(e) => setWipe(+e.target.value)} aria-label="Slide to compare the evidence with the original photo" />
-            <span>Original</span>
-          </label>
+        {result?.frames && (
+          <FilmStrip frames={result.frames} shown={frame} explained={result.ev} busy={busyFrame} onShow={showFrame} onExplain={explainFrame} />
         )}
-        {result?.frames && <ContactSheet frames={result.frames} />}
       </div>
 
       <aside className="exam-side" ref={sideRef} aria-live="polite">
-        {phase === 'dark' && <Darkroom name={media?.name} steps={steps} />}
+        {phase === 'dark' && <Darkroom media={media} steps={steps} />}
         {phase === 'error' && (
           <div className="findings">
             <h2 className="verdict">{error}</h2>
@@ -299,13 +389,14 @@ export default function Examine() {
             </div>
           </div>
         )}
-        {phase === 'result' && result && <Findings result={result} media={media} onAgain={reset} />}
+        {phase === 'result' && result && <Findings result={result} ev={ev} frame={frame} media={media} onAgain={reset} />}
       </aside>
     </main>
   )
 }
 
 function flipFrom(el, from) {
+  if (!el) return
   const to = el.getBoundingClientRect()
   gsap.from(el, {
     x: from.left + from.width / 2 - (to.left + to.width / 2),
@@ -318,47 +409,12 @@ function flipFrom(el, from) {
   })
 }
 
-function Table({ onPick, error, dragging, busy, steps }) {
-  const input = useRef(null)
-  return (
-    <main className="table">
-      <section className="intro">
-        <h1>Was this face made by a&nbsp;machine?</h1>
-        <p className="lede">
-          Lay a photo on the table. DeepScan checks it with a detector trained on images from 4,803 different
-          generators, then shows you which parts of the picture decided the answer.
-        </p>
-        <p className="lede quiet">It runs in your browser, so the photo never leaves your device.</p>
-        <div className="actions">
-          <button className="btn primary" onClick={() => input.current.click()} disabled={busy}>
-            {busy ? steps.read?.detail || 'Opening the video' : 'Choose a photo or video'}
-          </button>
-          <Link className="btn" to="/live">Use your camera</Link>
-          <input ref={input} type="file" accept="image/*,video/*" hidden onChange={(e) => e.target.files[0] && onPick({ file: e.target.files[0] })} />
-        </div>
-        {error && <p className="notice" role="alert">{error}</p>}
-      </section>
-
-      <section className="spread" aria-label="Sample prints to examine">
-        <p className="spread-note">Or pick up a print. Some came from a camera, some from a generator.</p>
-        {SAMPLES.map((s, i) => (
-          <button key={s.id} className={`sample s${i}`} onClick={(e) => onPick({ sample: s }, e.currentTarget.querySelector('img'))} aria-label={`Examine sample print ${i + 1}`}>
-            <img src={s.src} alt="" draggable="false" />
-          </button>
-        ))}
-      </section>
-
-      <div className={`dropveil ${dragging ? 'on' : ''}`} aria-hidden="true">
-        <p>Drop it on the table</p>
-      </div>
-    </main>
-  )
-}
-
-function Darkroom({ name, steps }) {
+function Darkroom({ media, steps }) {
+  const i = media?.info
   return (
     <div className="darkroom">
-      <p className="dr-name">{name}</p>
+      <p className="dr-name">{media?.name || 'Opening the video'}</p>
+      {i && <p className="dr-file">{[i.type, i.size, i.dims, i.duration].filter(Boolean).join(', ')}</p>}
       <ol className="steps">
         {STEPS.map((s) => {
           const st = steps[s.key] || {}
@@ -373,26 +429,31 @@ function Darkroom({ name, steps }) {
           )
         })}
       </ol>
+      <p className="dr-note">Everything happens on this device. The photo is not uploaded.</p>
     </div>
   )
 }
 
-function Findings({ result, media, onAgain }) {
-  const { p, verdict, text, spectrum: spec, frames, seconds } = result
+function Findings({ result, ev, frame, media, onAgain }) {
+  const { p, verdict, spectrum: spec, frames, seconds } = result
   const truth = media.sample?.truth
+  const reopened = media.reopened
   return (
     <div className={`findings v-${verdict}`}>
+      {reopened && <p className="reopened" data-reveal>Reopened from the case log. Examined {new Date(reopened.at).toLocaleString()}.</p>}
       <p className="score" data-reveal>
         <span className="num">{formatScore(p)}</span>
         <span className="unit">AI score, out of 100</span>
       </p>
       <h2 className="verdict" data-reveal>{HEADLINE[verdict]}</h2>
-      <p data-reveal>{text}</p>
+      {ev ? <p data-reveal>{ev.text}</p> : frames && <p data-reveal>The print shows the frame at {clock(frames.list[frame].t, frames.short)}, which scored {formatScore(frames.list[frame].p)}. Explain it under the film strip to see where the detector looked.</p>}
       {frames && (
         <p data-reveal>
-          Across {frames.length} frames the middle score was {formatScore(sigmoid(frames.median))}. The print shows the frame at {clock(frames[frames.pick].t, frames.short)}.
+          DeepScan scored {frames.list.length} still frames spread evenly across the video, not every moment of it. The middle score was {formatScore(sigmoid(frames.median))}.
         </p>
       )}
+      {reopened?.frames && !frames && <p data-reveal className="small quiet">This was a video. The log keeps the frame that was on the print and the score of each frame, shown below.</p>}
+      {reopened?.frames && <MiniTimeline frames={reopened.frames} />}
       {truth && (
         <p className="truth" data-reveal>
           {truth === verdict ? 'Correct. ' : 'The detector got this one wrong. '}
@@ -400,7 +461,9 @@ function Findings({ result, media, onAgain }) {
         </p>
       )}
 
-      <Spectrum data={spec} />
+      {spec?.log && <Spectrum data={spec} />}
+
+      {media.info && <FileInfo info={media.info} />}
 
       <p className="limits" data-reveal>
         No detector is perfect. This one misses some newer generators and can be thrown off by heavy compression,
@@ -409,28 +472,95 @@ function Findings({ result, media, onAgain }) {
 
       <div className="actions" data-reveal>
         <button className="btn primary" onClick={onAgain}>Examine another</button>
-        <button className="btn" onClick={() => window.print()}>Print report</button>
+        <button className="btn" onClick={() => { document.querySelectorAll('.file-info').forEach((d) => { d.open = true }); window.print() }}>Print report</button>
       </div>
-      <p className="meta" data-reveal>
-        Examined in {seconds.toFixed(1)} seconds on this device’s {device === 'webgpu' ? 'graphics chip' : 'processor'}, with the CommunityForensics ViT-S detector (CVPR 2025).
-      </p>
+      {seconds != null && (
+        <p className="meta" data-reveal>
+          Examined in {seconds.toFixed(1)} seconds on {reopened ? 'the' : 'this'} device’s {(result.device || device) === 'webgpu' ? 'graphics chip' : 'processor'}, with the CommunityForensics ViT-S detector (CVPR 2025).
+        </p>
+      )}
     </div>
   )
 }
 
-function ContactSheet({ frames }) {
+function FileInfo({ info }) {
+  return (
+    <details className="file-info" data-reveal>
+      <summary>About this file</summary>
+      <dl>
+        {[['Type', info.type], ['Size', info.size], ['Dimensions', info.dims], ['Aspect', info.aspect], ['Megapixels', info.megapixels], ['Length', info.duration]]
+          .filter(([, v]) => v)
+          .map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+        {info.exif?.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+      </dl>
+      <p className="small quiet">
+        {info.exif
+          ? 'Camera metadata can be removed or rewritten by anyone, so it can’t confirm where a picture came from. The AI score ignores it.'
+          : 'No camera metadata found. That is normal for screenshots and for photos shared through most apps, so it says nothing either way.'}
+      </p>
+    </details>
+  )
+}
+
+/** The score of each sampled frame across the video's length. */
+function Timeline({ list, duration, shown, onShow }) {
+  const W = 1000, H = 110
+  const x = (t) => (t / duration) * W
+  const y = (p) => 8 + (1 - p) * (H - 16)
+  const pts = list.map((f) => `${x(f.t).toFixed(1)},${y(f.p).toFixed(1)}`).join(' ')
+  return (
+    <svg className="timeline" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="AI score of each sampled frame across the video">
+      <rect x="0" y={y(0.85)} width={W} height={y(0.15) - y(0.85)} className="tl-band" />
+      <line x1="0" x2={W} y1={y(0.5)} y2={y(0.5)} className="tl-mid" />
+      <polyline points={pts} className="tl-line" />
+      {list.map((f, i) => (
+        <circle
+          key={i}
+          cx={x(f.t)}
+          cy={y(f.p)}
+          r={i === shown ? 9 : 6}
+          className={`tl-dot ${i === shown ? 'on' : ''}`}
+          style={{ fill: INK[verdictOf(f.p)] }}
+          onClick={() => onShow?.(i)}
+        />
+      ))}
+    </svg>
+  )
+}
+
+function MiniTimeline({ frames }) {
+  const duration = Math.max(...frames.map((f) => f.t)) * 1.05 || 1
+  return <figure className="mini-timeline" data-reveal><Timeline list={frames} duration={duration} shown={-1} /><figcaption className="small quiet">Score of each sampled frame, start to end.</figcaption></figure>
+}
+
+function FilmStrip({ frames, shown, explained, busy, onShow, onExplain }) {
+  const f = frames.list[shown]
   return (
     <figure className="contact">
+      <Timeline list={frames.list} duration={frames.duration} shown={shown} onShow={onShow} />
       <ol>
-        {frames.map((f, i) => (
-          <li key={i} className={i === frames.pick ? 'picked' : ''}>
-            <canvas ref={(c) => { if (c && !c.dataset.drawn) { c.width = 160; c.height = Math.round((160 * f.el.height) / f.el.width); c.getContext('2d').drawImage(f.el, 0, 0, c.width, c.height); c.dataset.drawn = 1 } }} />
-            <span className="frame-score" style={{ '--p': f.p, background: INK[verdictOf(f.p)] }} />
-            <span className="t">{clock(f.t, frames.short)}</span>
+        {frames.list.map((fr, i) => (
+          <li key={i} className={i === shown ? 'picked' : ''}>
+            <button onClick={() => onShow(i)} aria-pressed={i === shown} aria-label={`Frame at ${clock(fr.t, frames.short)}, AI score ${formatScore(fr.p)}${explained[i] ? ', explained' : ''}`}>
+              <canvas ref={(c) => { if (c && !c.dataset.drawn) { c.width = 160; c.height = Math.round((160 * fr.el.height) / fr.el.width); c.getContext('2d').drawImage(fr.el, 0, 0, c.width, c.height); c.dataset.drawn = 1 } }} />
+            </button>
+            <span className="frame-score" style={{ '--p': fr.p, background: INK[verdictOf(fr.p)] }} />
+            <span className="t">{clock(fr.t, frames.short)}{explained[i] ? ' •' : ''}</span>
           </li>
         ))}
       </ol>
-      <figcaption>AI score of each sampled frame. The ringed frame is on the print.</figcaption>
+      <figcaption>
+        <span>
+          Frame at {clock(f.t, frames.short)}: AI score {formatScore(f.p)}.{' '}
+          {explained[shown] ? 'Its evidence is on the print.' : 'Not explained yet.'}
+        </span>
+        {!explained[shown] && (
+          <button className="btn small-btn" onClick={() => onExplain(shown)} disabled={!!busy}>
+            {busy ? `Explaining, ${busy.done} of ${busy.total}` : 'Explain this frame'}
+          </button>
+        )}
+      </figcaption>
+      <p className="small quiet">Each mark is one sampled frame. Dots marked • have been explained. Pick any frame to put it on the print.</p>
     </figure>
   )
 }
