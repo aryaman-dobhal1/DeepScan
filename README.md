@@ -4,7 +4,7 @@
 
 **Was this face made by a machine?** Lay a photo or video on DeepScan's light table and it checks it with a detector trained on images from 4,803 different generators. Then it shows you *which parts of the picture decided the answer*. Everything runs in your browser, so nothing you examine is uploaded.
 
-**Live demo:** [deep-scan-nu.vercel.app](https://deep-scan-nu.vercel.app)
+**Live demo:** [deep-scan-ten.vercel.app](https://deep-scan-ten.vercel.app)
 
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![Transformers.js](https://img.shields.io/badge/Transformers.js-ONNX-FFD21E?style=flat-square&logo=huggingface&logoColor=black)
