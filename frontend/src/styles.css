@@ -584,6 +584,16 @@ html.lights-off .print-placeholder { background: #3a0d07; }
 .fi-view canvas { width: 100%; height: auto; aspect-ratio: 1; }
 .spectrum.mini { grid-template-columns: 72px 1fr; }
 .spectrum.mini canvas { width: 72px; height: 72px; border-width: 4px; }
+.why { font-size: 15px; padding-left: 14px; border-left: 3px solid var(--v); }
+.scope { color: var(--slate); padding-left: 14px; border-left: 3px solid var(--rule); }
+.provenance { border-top: 1px solid var(--rule); padding-top: 12px; max-width: 50ch; }
+.provenance h3 { font-size: 15.5px; font-weight: 700; margin: 0 0 8px; }
+.provenance ul { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; }
+.views { border-top: 1px solid var(--rule); padding-top: 12px; }
+.views summary { cursor: pointer; font-weight: 600; font-size: 15.5px; }
+.views ol { list-style: none; margin: 10px 0 8px; padding: 0; display: grid; gap: 4px; }
+.views li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; font-size: 14px; border-bottom: 1px solid var(--rule); padding-bottom: 3px; }
+.view-score { font-variant-numeric: tabular-nums; font-weight: 700; }
 .file-info { border-top: 1px solid var(--rule); padding-top: 12px; }
 .file-info summary { cursor: pointer; font-weight: 600; font-size: 15.5px; }
 .file-info dl { margin-top: 10px; }

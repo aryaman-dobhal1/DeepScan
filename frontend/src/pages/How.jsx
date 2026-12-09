@@ -19,8 +19,10 @@ export default function How() {
         <h2 id="h-score">The score</h2>
         <p>
           The detector is a vision transformer, a ViT-S, trained by the CommunityForensics project (CVPR 2025) on images from
-          4,803 generators and many real cameras. It reads a 384-pixel square from the centre of the photo and returns a single
-          number. DeepScan turns that number into a score from 0 to 100.
+          4,803 generators and many real cameras. Caption bars and letterboxing are set aside first, so a meme is judged on its
+          picture. Then the detector reads up to eight 384-pixel views: the centre, the whole picture, its two ends and four
+          close-ups. The mean of the two strongest readings becomes a score from 0 to 100, so a generated area away from the
+          centre still counts.
         </p>
         <Bands />
         <p className="small quiet">
@@ -38,8 +40,19 @@ export default function How() {
         </p>
         <MapIllustration />
         <p>
-          This is called occlusion sensitivity. It shows what the detector relied on, which is not the same as proving that an
-          area was edited or generated. A camera photo can still have areas the detector leans on.
+          This is called occlusion sensitivity. It shows what the detector relied on in its strongest square view, which is not
+          the same as proving that an area was edited or generated. A camera photo can still have areas the detector leans on.
+        </p>
+      </section>
+
+      <section className="doc-sec" aria-labelledby="h-meta">
+        <h2 id="h-meta">What the file says about itself</h2>
+        <p>
+          Many generators and editors write a note into the file: Content Credentials (C2PA) from OpenAI, Adobe, Google and
+          others, the IPTC “trained algorithmic media” source type, the prompt and settings that Stable Diffusion tools save, or
+          the name of the editing app. DeepScan reads these in your browser. A file that says it was generated is called
+          generated; a file that records editing is never passed as untouched. Most apps strip this information when a picture
+          is shared, so its absence means nothing.
         </p>
       </section>
 
@@ -63,8 +76,8 @@ export default function How() {
         <dl className="spec-list">
           <div><dt>Model</dt><dd>CommunityForensics DeepfakeDet ViT-S, pinned to one exact revision, compressed to 4-bit weights (about 16 MB).</dd></div>
           <div><dt>Runtime</dt><dd>Transformers.js and ONNX Runtime in a Web Worker, so the page stays responsive. WebGPU when the browser has it, WebAssembly with threads when it doesn’t.</dd></div>
-          <div><dt>Preparation</dt><dd>Short side scaled to 440 pixels, centre 384 square cropped, colours normalised the way the model was trained.</dd></div>
-          <div><dt>Verdict</dt><dd>85 and above: made by AI. 15 and below: camera photo. In between: undecided.</dd></div>
+          <div><dt>Preparation</dt><dd>Flat white or black bands at the edges removed, then up to eight views, each scaled to 384 × 384 and normalised the way the model was trained. Score: mean of the two strongest views.</dd></div>
+          <div><dt>Verdict</dt><dd>85 and above: made by AI. 15 and below: no signs of a generator. In between: undecided. Metadata that declares generation or editing overrides a “no signs” result.</dd></div>
           <div><dt>Evidence</dt><dd>Occlusion sensitivity: 16 blurred positions on a 5 × 5 grid, each scored and compared with the original.</dd></div>
           <div><dt>Spectrum</dt><dd>256 × 256 Fourier transform of the analysed square, with a Hann window and a log scale.</dd></div>
           <div><dt>Video</dt><dd>12 frames spread evenly across the video, each scored; the verdict uses the middle score.</dd></div>
@@ -75,15 +88,18 @@ export default function How() {
       <section className="doc-sec" aria-labelledby="h-limits">
         <h2 id="h-limits">Where it goes wrong</h2>
         <ul className="limits-list">
-          <li>Newer generators it never saw in training can pass as camera photos.</li>
+          <li>Generators the detector never saw in training can pass with no signs found. That is why a low score never means “genuine”.</li>
           <li>Heavy compression, filters, beauty modes and screenshots change the fine detail the detector reads.</li>
           <li>Photos of a screen add the screen’s own pixel pattern.</li>
-          <li>It reads only the centre square, so a generated face at the edge of a wide shot can be missed.</li>
+          <li>It does not detect ordinary edits. A face or object pasted from one real photo into another, retouching, or a real photo with a false caption all pass. A small generated patch pasted into a real photo is usually missed too.</li>
           <li>It was trained mostly on faces and scenes; drawings, text and diagrams are outside what it knows.</li>
         </ul>
         <p>
-          During development DeepScan was checked against nine public-domain and openly licensed test images, and called all nine
-          correctly. That is a sanity check, not a measure of accuracy. Treat every result as evidence, not proof.
+          We tested it on openly licensed images from Wikimedia Commons: 50 from recent generators (Midjourney, ChatGPT, Grok,
+          Nano Banana, Bing), 23 viral AI memes, 38 camera photos, and the same pictures turned into captioned memes. It called 20
+          of the 50 generated images and 11 of the 23 viral memes generated (up from 17 and 7 with a single centre square), and
+          none of the 38 photos, as photos or as memes. The rest were undecided or missed. That is a small test, not a measure of accuracy. Treat every result as evidence, not
+          proof.
         </p>
         <div className="actions"><Link className="btn primary" to="/">Examine a photo</Link></div>
       </section>
@@ -100,7 +116,7 @@ function Bands() {
         <span className="b-ai" style={{ width: '15%' }} />
       </div>
       <figcaption className="bands-key">
-        <span><strong>0 to 15</strong> camera photo</span>
+        <span><strong>0 to 15</strong> no signs of a generator</span>
         <span><strong>15 to 85</strong> undecided</span>
         <span><strong>85 to 100</strong> made by AI</span>
       </figcaption>

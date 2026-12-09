@@ -4,7 +4,7 @@ import { errorLevel, reportCard, squareOf, stressTest } from '../lib/forensics'
 import { cropFace, findFaces } from '../lib/faces'
 
 const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
-const WORD = { ai: 'Made by AI', camera: 'Camera photo', unclear: 'Undecided' }
+const WORD = { ai: 'Made by AI', camera: 'No AI found', unclear: 'Undecided' }
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** A sheet of paper laid over the table. */
@@ -44,6 +44,7 @@ export default function Bench({ source, w, h, result, ev, name, printCanvas, onE
   const [open, setOpen] = useState(null)
   const close = () => setOpen(null)
   const wide = w / h > 1.25 || h / w > 1.25
+  const rect = (!result.frames && result.focus) || null // the square the evidence map belongs to
   return (
     <section className="bench" data-reveal aria-labelledby="bench-h">
       <h3 id="bench-h">More checks</h3>
@@ -52,15 +53,15 @@ export default function Bench({ source, w, h, result, ev, name, printCanvas, onE
           <li key={t.key}>
             <button onClick={() => setOpen(t.key)}>
               <strong>{t.name}</strong>
-              <span>{t.key === 'faces' && wide ? 'This photo is wide, so faces away from the centre were not read. Score each one.' : t.text}</span>
+              <span>{t.key === 'faces' && wide ? 'This photo is wide and may hold several people. Score each face on its own.' : t.text}</span>
             </button>
           </li>
         ))}
       </ul>
       <Sheet open={open === 'stress'} onClose={close} title="Stress test"><Stress source={source} w={w} h={h} /></Sheet>
-      <Sheet open={open === 'blur'} onClose={close} title="Blur it yourself" wide><BlurLab source={source} w={w} h={h} /></Sheet>
-      <Sheet open={open === 'terrain'} onClose={close} title="Evidence terrain" wide>{ev && <Terrain source={source} w={w} h={h} ev={ev} verdict={result.verdict} />}</Sheet>
-      <Sheet open={open === 'faces'} onClose={close} title="Faces in this photo" wide><Faces source={source} w={w} h={h} name={name} onExamine={(c, n) => { close(); onExamine(c, n) }} /></Sheet>
+      <Sheet open={open === 'blur'} onClose={close} title="Blur it yourself" wide><BlurLab source={source} w={w} h={h} rect={rect} /></Sheet>
+      <Sheet open={open === 'terrain'} onClose={close} title="Evidence terrain" wide>{ev && <Terrain source={source} w={w} h={h} rect={rect} ev={ev} verdict={result.verdict} />}</Sheet>
+      <Sheet open={open === 'faces'} onClose={close} title="Faces in this photo" wide><Faces source={source} w={w} h={h} rect={rect} name={name} onExamine={(c, n) => { close(); onExamine(c, n) }} /></Sheet>
       <Sheet open={open === 'ela'} onClose={close} title="Compression differences" wide><Ela source={source} w={w} h={h} /></Sheet>
       <Sheet open={open === 'card'} onClose={close} title="Report card"><Card printCanvas={printCanvas} w={w} h={h} result={result} ev={ev} name={name} /></Sheet>
     </section>
@@ -104,7 +105,7 @@ function Stress({ source, w, h }) {
 }
 
 /* ---------- Blur it yourself ---------- */
-function BlurLab({ source, w, h }) {
+function BlurLab({ source, w, h, rect }) {
   const view = useRef(null)
   const sq = useRef(null)
   const blurred = useRef(null)
@@ -141,7 +142,7 @@ function BlurLab({ source, w, h }) {
   }
 
   useEffect(() => {
-    sq.current = squareOf(source, w, h, S)
+    sq.current = squareOf(source, w, h, S, rect)
     const b = document.createElement('canvas'); b.width = b.height = S
     const bctx = b.getContext('2d')
     bctx.filter = 'blur(12px)'
@@ -243,7 +244,7 @@ function Spark({ values }) {
 }
 
 /* ---------- Evidence terrain ---------- */
-function Terrain({ source, w, h, ev, verdict }) {
+function Terrain({ source, w, h, rect, ev, verdict }) {
   const host = useRef(null)
   useEffect(() => {
     let dispose = () => {}
@@ -282,7 +283,7 @@ function Terrain({ source, w, h, ev, verdict }) {
       }
       // Texture: the analysed square, inked where the evidence rises
       const S = 512
-      const tex = squareOf(source, w, h, S)
+      const tex = squareOf(source, w, h, S, rect)
       const tctx = tex.getContext('2d')
       const img = tctx.getImageData(0, 0, S, S)
       const ink = new THREE.Color(INK[verdict])
@@ -343,7 +344,7 @@ function Terrain({ source, w, h, ev, verdict }) {
 }
 
 /* ---------- Faces ---------- */
-function Faces({ source, w, h, name, onExamine }) {
+function Faces({ source, w, h, rect, name, onExamine }) {
   const [state, setState] = useState('loading')
   const [faces, setFaces] = useState([])
   const thumb = useRef(null)
@@ -358,7 +359,7 @@ function Faces({ source, w, h, name, onExamine }) {
         const crops = found.map((f) => cropFace(source, f))
         const zs = await score(crops.map((c) => capture(c, c.width, c.height)))
         if (off) return
-        const r = analysedRect(w, h)
+        const r = rect || analysedRect(w, h)
         setFaces(found.map((f, i) => {
           const cx = f.x + f.s / 2, cy = f.y + f.s / 2
           const inside = cx > r.x && cx < r.x + r.s && cy > r.y && cy < r.y + r.s && f.s < r.s * 0.9
@@ -380,7 +381,7 @@ function Faces({ source, w, h, name, onExamine }) {
     c.width = w * k; c.height = h * k
     const ctx = c.getContext('2d')
     ctx.drawImage(source, 0, 0, c.width, c.height)
-    const r = analysedRect(w, h)
+    const r = rect || analysedRect(w, h)
     ctx.setLineDash([6, 5]); ctx.strokeStyle = 'rgba(251,252,251,0.9)'; ctx.lineWidth = 1.5
     ctx.strokeRect(r.x * k, r.y * k, r.s * k, r.s * k)
     ctx.setLineDash([])
@@ -397,7 +398,7 @@ function Faces({ source, w, h, name, onExamine }) {
     <div className="faces">
       <div className="faces-map">
         <canvas ref={thumb} role="img" aria-label="The photo with each face found boxed and numbered" />
-        <p className="small quiet">The dashed square is the area read in the main examination.</p>
+        <p className="small quiet">The dashed square is the area the evidence map covers.</p>
       </div>
       <div className="faces-list">
         {state === 'loading' && <p className="quiet">Loading the face finder (about 11 MB, first time only)…</p>}

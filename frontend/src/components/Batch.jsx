@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
-import { capture, formatScore, loadDetector, score, sigmoid, verdictOf } from '../lib/engine'
+import { examine, formatScore, loadDetector } from '../lib/engine'
+import { decide, readProvenance } from '../lib/provenance'
 import { fileKind, openImage } from '../lib/media'
 
 const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
-const WORD = { ai: 'Made by AI', camera: 'Camera photo', unclear: 'Undecided' }
+const WORD = { ai: 'Made by AI', camera: 'No AI found', unclear: 'Undecided' }
 const MAX = 40
 
 /** Many photos at once: a quick read of each, laid out as a contact sheet, highest score first. */
@@ -33,9 +34,8 @@ export default function Batch({ files, onOpen, onBack }) {
         try {
           const url = URL.createObjectURL(file)
           const m = await openImage(url, file.name)
-          const [z] = await score([capture(m.el, m.w, m.h)])
-          const p = sigmoid(z)
-          setRows((r) => [...r, { file, url, p, verdict: verdictOf(p), w: m.w, h: m.h }])
+          const [{ p }, prov] = await Promise.all([examine(m.el, m.w, m.h), readProvenance(file)])
+          setRows((r) => [...r, { file, url, p, verdict: decide(p, prov).verdict, w: m.w, h: m.h }])
         } catch {
           setRows((r) => [...r, { file, skipped: 'This file couldn’t be opened.' }])
         }
@@ -61,7 +61,7 @@ export default function Batch({ files, onOpen, onBack }) {
           {files.length > MAX && ` Only the first ${MAX} are read.`}
         </p>
         <p className="batch-tally" aria-live="polite">
-          {status ? <span className="quiet">{status}…</span> : <><strong style={{ color: INK.ai }}>{n.ai}</strong> made by AI, <strong style={{ color: INK.camera }}>{n.camera}</strong> camera, <strong style={{ color: INK.unclear }}>{n.unclear}</strong> undecided</>}
+          {status ? <span className="quiet">{status}…</span> : <><strong style={{ color: INK.ai }}>{n.ai}</strong> made by AI, <strong style={{ color: INK.camera }}>{n.camera}</strong> no AI found, <strong style={{ color: INK.unclear }}>{n.unclear}</strong> undecided</>}
         </p>
         <div className="actions">
           <div className="seg" role="radiogroup" aria-label="Order">

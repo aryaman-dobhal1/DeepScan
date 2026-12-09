@@ -7,7 +7,7 @@ import { openImage } from '../lib/media'
 import { drawSpectrum } from '../components/Spectrum'
 
 const Inspector = lazy(() => import('../components/Inspector'))
-const WORD = { ai: 'Made by AI', camera: 'Camera photo', unclear: 'Undecided' }
+const WORD = { ai: 'Made by AI', camera: 'No AI found', unclear: 'Undecided' }
 
 async function load(id) {
   const c = getCase(id)

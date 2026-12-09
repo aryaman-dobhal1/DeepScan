@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { analysedRect, capture, formatScore, loadDetector, score, sigmoid, verdictOf } from '../lib/engine'
 
-const WORD = { ai: 'Looks generated', camera: 'Looks real', unclear: 'Unsure' }
+const WORD = { ai: 'Looks generated', camera: 'No generator traces', unclear: 'Unsure' }
 const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
 const WINDOW_MS = 30000
 

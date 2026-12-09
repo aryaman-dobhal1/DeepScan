@@ -4,7 +4,7 @@ import GreaseRing from './GreaseRing'
 import Stamp from './Stamp'
 
 export const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
-const STAMP = { ai: 'Made by AI', camera: 'Camera photo', unclear: 'Undecided' }
+const STAMP = { ai: 'Made by AI', camera: 'No AI found', unclear: 'Undecided' }
 const MAX_ZOOM = 8
 
 /**
@@ -296,7 +296,7 @@ function CellDetail({ info, result, source }) {
   const lowered = info.delta > 0 // hiding it lowered the AI score
   const what = lowered
     ? 'Blurring this area lowered the AI score, so the detector found something generator-like here.'
-    : 'Blurring this area raised the AI score, so the detector read it as camera-like.'
+    : 'Blurring this area raised the AI score, so the detector found nothing generator-like there.'
   return (
     <section className="cell-detail" aria-live="polite">
       <canvas ref={c} aria-hidden="true" />

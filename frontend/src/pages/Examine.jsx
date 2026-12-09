@@ -4,7 +4,8 @@ import gsap from 'gsap'
 import Spectrum from '../components/Spectrum'
 import Home from '../components/Home'
 import Batch from '../components/Batch'
-import { analysedRect, capture, device, explain, formatScore, loadDetector, score, sigmoid, spectrum, verdictOf } from '../lib/engine'
+import { analysedRect, capture, captureRect, device, examine, explain, formatScore, loadDetector, score, sigmoid, spectrum, verdictOf } from '../lib/engine'
+import { decide, readProvenance } from '../lib/provenance'
 import { focus, hotspot, regionName, sentence, supportMap } from '../lib/explain'
 import { MediaError, clock, fileKind, openImage, sampleVideo } from '../lib/media'
 import { addCase, getCase, packBytes, thumb, unpackBytes } from '../lib/caselog'
@@ -19,9 +20,15 @@ if (typeof window !== 'undefined') (window.requestIdleCallback || setTimeout)(()
 
 export const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
 const HEADLINE = {
-  ai: 'This face was most likely made by a generator.',
-  camera: 'This looks like a real camera photo.',
+  ai: 'This picture was most likely made by a generator.',
+  camera: 'No signs of a generator found.',
   unclear: 'The detector can’t call this one.',
+}
+
+const WHY = {
+  generated: 'The file’s own metadata says it was made by a generative AI tool.',
+  'ai-edit': 'The file’s own metadata says part of it was made or changed with generative AI.',
+  edited: 'The detector found no generator traces, but the file records that it was edited after it was made, so DeepScan won’t call it untouched.',
 }
 const MIN_DARK_MS = 1400
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -63,6 +70,7 @@ export default function Examine() {
   const [dragging, setDragging] = useState(false)
   const [frame, setFrame] = useState(0) // which video frame is on the print
   const [busyFrame, setBusyFrame] = useState(null)
+  const [focus, setFocus] = useState(null) // the square the evidence is mapped on, once the views are read
 
   const insp = useRef(null)
   const fromRect = useRef(null)
@@ -103,7 +111,7 @@ export default function Examine() {
         const url = URL.createObjectURL(file)
         if (kind === 'image') {
           m = await openImage(url, file.name)
-          m.info = await describe(file, m.w, m.h)
+          ;[m.info, m.provenance] = await Promise.all([describe(file, m.w, m.h), readProvenance(file)])
         } else {
           setSteps({}); setMedia(null); setPhase('dark'); lightsOff(true)
           m = await sampleVideo(url, file.name, 12, (i, n) => step('read', { detail: `Pulling frame ${i} of ${n}` }))
@@ -111,7 +119,7 @@ export default function Examine() {
           m.info = await describe(file, m.w, m.h, { duration: clock(m.duration, m.duration < 20) })
         }
       }
-      setSteps({}); setResult(null); setSweep(null); setFrame(0)
+      setSteps({}); setResult(null); setSweep(null); setFrame(0); setFocus(null)
       setMedia(m)
       setPhase('dark')
       lightsOff(true)
@@ -146,9 +154,9 @@ export default function Examine() {
     ;(async () => {
       const m = await openImage(c.print, c.name)
       const spec = c.spectrum && { log: unpackBytes(c.spectrum.log), lin: unpackBytes(c.spectrum.lin) }
-      const ev = c.map ? evidenceFrom(c.map, c.grid, c.base, c.verdict) : null
+      const ev = c.map ? evidenceFrom(c.map, c.grid, c.base, verdictOf(c.p)) : null
       setSteps({}); setResult(null); setFrame(0)
-      setMedia({ ...m, kind: 'image', reopened: c, info: c.info, preset: { p: c.p, verdict: c.verdict, ev: { 0: ev }, spectrum: spec, seconds: c.seconds, device: c.device, timeline: c.frames } })
+      setMedia({ ...m, kind: 'image', reopened: c, info: c.info, preset: { p: c.p, verdict: c.verdict, why: c.why, focus: c.focus, provenance: c.provenance, ev: { 0: ev }, spectrum: spec, seconds: c.seconds, device: c.device, timeline: c.frames } })
       setPhase('dark')
     })()
   }, [location.state]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -172,6 +180,7 @@ export default function Examine() {
           u().uInk.value.set(INK[media.preset.verdict])
           if (ev) insp.current.setHeat(ev.support, ev.grid)
           u().uSafe.value = 0.6; u().uDev.value = 0.4
+          setFocus(media.preset.focus || null)
           setResult({ ...media.preset, frames: null })
           setPhase('result')
           return
@@ -193,7 +202,7 @@ export default function Examine() {
         // Score: one image, or every sampled frame of a video
         step('read', { state: 'active' })
         const tr = performance.now()
-        let key = media.el, frames = null, base, pick = 0
+        let key = media.el, frames = null, base, pick = 0, ex = null
         if (media.kind === 'video') {
           const caps = media.frames.map((f) => capture(f.el, media.w, media.h))
           const out = []
@@ -215,21 +224,25 @@ export default function Examine() {
           base = out[pick]
           setFrame(pick)
         } else {
-          ;[base] = await score([capture(key, media.w, media.h)])
+          ex = await examine(key, media.w, media.h)
+          base = ex.views.find((v) => v.key === ex.focus.key).logit
+          setFocus(ex.focus)
         }
         if (!live()) return
-        const pOverall = sigmoid(frames ? frames.median : base)
-        const verdict = verdictOf(pOverall)
-        step('read', { state: 'done', ms: performance.now() - tr, detail: `${frames ? `Middle of ${frames.list.length} frames: ` : ''}AI score ${formatScore(pOverall)}. ${{ ai: 'Looks generated', camera: 'Looks like a camera photo', unclear: 'Undecided' }[verdict]}, now finding out why.` })
+        const pOverall = frames ? sigmoid(frames.median) : ex.p
+        const { verdict, why } = decide(pOverall, media.provenance)
+        const seen = verdictOf(pOverall) // what the pixels alone say; the evidence map describes this, not a metadata override
+        step('read', { state: 'done', ms: performance.now() - tr, detail: `${frames ? `Middle of ${frames.list.length} frames: ` : `${ex.views.length} views read${ex.content.trimmed ? ', caption bars set aside' : ''}. `}AI score ${formatScore(pOverall)}. ${{ ai: 'Looks generated', camera: 'No generator traces', unclear: 'Undecided' }[verdict]}, now finding out why.` })
         gsap.to(u().uDev, { value: 0.18, duration: 0.6 })
         u().uInk.value.set(INK[verdict])
 
         // Occlusion sweep: the print develops as the evidence comes in
         step('sweep', { state: 'active' })
         const ts = performance.now()
-        const { map, grid } = await explain(capture(key, media.w, media.h), base, (e) => {
+        const sq = ex ? captureRect(key, ex.focus.x, ex.focus.y, ex.focus.s, ex.focus.s) : capture(key, media.w, media.h)
+        const { map, grid } = await explain(sq, base, (e) => {
           if (!live()) return
-          insp.current?.setHeat(supportMap(e.map, verdict), e.grid)
+          insp.current?.setHeat(supportMap(e.map, seen), e.grid)
           setSweep({ r: e.window[0], c: e.window[1], grid: e.grid })
           step('sweep', { detail: `${e.done} of ${e.total} positions` })
           gsap.to(u().uDev, { value: 0.18 + 0.72 * (e.done / e.total), duration: 0.5, ease: 'power1.out' })
@@ -245,17 +258,19 @@ export default function Examine() {
         if (!live()) return
         step('freq', { state: 'done', ms: performance.now() - tf })
 
-        const ev = evidenceFrom(map, grid, base, verdict)
+        const ev = evidenceFrom(map, grid, base, seen)
         insp.current.setHeat(ev.support, grid)
         const res = {
-          p: pOverall, verdict, spectrum: spec, frames,
+          p: pOverall, verdict, why, spectrum: spec, frames,
+          views: ex?.views, focus: ex?.focus, trimmed: ex?.content.trimmed, provenance: media.provenance,
           ev: { [pick]: ev },
           seconds: (performance.now() - t0) / 1000,
           device,
         }
         const tw = Math.round((640 * media.w) / Math.max(media.w, media.h)), th = Math.round((640 * media.h) / Math.max(media.w, media.h))
         addCase({
-          name: media.name, kind: media.kind, p: pOverall, verdict,
+          name: media.name, kind: media.kind, p: pOverall, verdict, why, focus: ex?.focus,
+          provenance: media.provenance?.findings.length ? media.provenance : undefined,
           thumb: thumb(key, media.w, media.h, 160),
           print: thumb(key, media.w, media.h, 640, 0.82), pw: tw, ph: th,
           map: Array.from(map, (v) => +v.toFixed(4)), grid, base,
@@ -345,7 +360,7 @@ export default function Examine() {
   const reset = () => {
     run.current++
     lightsOff(false)
-    setPhase('table'); setMedia(null); setResult(null); setSteps({}); setError(null); setBusyFrame(null)
+    setPhase('table'); setMedia(null); setResult(null); setSteps({}); setError(null); setBusyFrame(null); setFocus(null)
     window.scrollTo({ top: 0 })
   }
 
@@ -379,7 +394,7 @@ export default function Examine() {
   if (phase === 'table' || (!media && phase !== 'error'))
     return <Home onPick={begin} error={error} dragging={dragging} busy={phase === 'dark'} steps={steps} />
 
-  const rect = media ? analysedRect(media.w, media.h) : null
+  const rect = media ? (focus && !result?.frames ? focus : analysedRect(media.w, media.h)) : null
   return (
     <main className={`exam is-${phase}`}>
       <header className="report-head">
@@ -397,7 +412,7 @@ export default function Examine() {
               rect={rect}
               result={phase === 'result' ? view : null}
               sweep={sweep}
-              label={`${media.name}${result ? `, stamped ${result.verdict === 'ai' ? 'made by AI' : result.verdict === 'camera' ? 'camera photo' : 'undecided'}` : ''}`}
+              label={`${media.name}${result ? `, stamped ${result.verdict === 'ai' ? 'made by AI' : result.verdict === 'camera' ? 'no AI found' : 'undecided'}` : ''}`}
             />
           )}
         </Suspense>
@@ -489,6 +504,7 @@ function Findings({ result, ev, frame, media, onAgain, children }) {
         <span className="unit">AI score, out of 100</span>
       </p>
       <h2 className="verdict" data-reveal>{HEADLINE[verdict]}</h2>
+      {WHY[result.why] && <p className="why" data-reveal><strong>{WHY[result.why]}</strong> The detector’s own score is shown above.</p>}
       {ev ? <p data-reveal>{ev.text}</p> : frames && <p data-reveal>The print shows the frame at {clock(frames.list[frame].t, frames.short)}, which scored {formatScore(frames.list[frame].p)}. Explain it under the film strip to see where the detector looked.</p>}
       {frames && (
         <p data-reveal>
@@ -503,6 +519,18 @@ function Findings({ result, ev, frame, media, onAgain, children }) {
           {media.sample.credit}
         </p>
       )}
+
+      {verdict !== 'ai' && (
+        <p className="scope small" data-reveal>
+          DeepScan looks for pixels made by an image generator. It does not catch ordinary edits: a face or object cut from one
+          real photo into another, retouching, a swapped caption, or a real photo placed in a false context.
+          {result.trimmed ? ' Caption bars around the picture were set aside before reading it.' : ''}
+        </p>
+      )}
+
+      {result.provenance?.findings.length > 0 && <Provenance prov={result.provenance} />}
+
+      {result.views?.length > 1 && <Views views={result.views} focus={result.focus} />}
 
       {spec?.log && <Spectrum data={spec} />}
 
@@ -525,6 +553,42 @@ function Findings({ result, ev, frame, media, onAgain, children }) {
         </p>
       )}
     </div>
+  )
+}
+
+const KIND_INK = { generated: INK.ai, 'ai-edit': INK.ai, edited: INK.unclear, camera: INK.camera, info: 'inherit' }
+
+/** What the file says about itself: Content Credentials, source type, generator settings, editing software. */
+function Provenance({ prov }) {
+  return (
+    <section className="provenance" data-reveal aria-label="What the file says about itself">
+      <h3>What the file says about itself</h3>
+      <ul>
+        {prov.findings.map((f) => (
+          <li key={f.kind + f.label}><strong style={{ color: KIND_INK[f.kind] }}>{f.label}.</strong> {f.detail}</li>
+        ))}
+      </ul>
+      <p className="small quiet">Metadata can be removed or written by anyone, and most apps strip it when a picture is shared, so it is a lead rather than proof.</p>
+    </section>
+  )
+}
+
+/** Every view that was read, strongest first. */
+function Views({ views, focus }) {
+  const sorted = [...views].sort((a, b) => b.logit - a.logit)
+  return (
+    <details className="views" data-reveal>
+      <summary>Where DeepScan looked ({views.length} views)</summary>
+      <ol>
+        {sorted.map((v) => (
+          <li key={v.key}>
+            <span>{v.name}{v.key === focus?.key ? ' (evidence map)' : ''}</span>
+            <span className="view-score" style={{ color: INK[verdictOf(v.p)] }}>{formatScore(v.p)}</span>
+          </li>
+        ))}
+      </ol>
+      <p className="small quiet">The AI score is the mean of the two strongest views, so a generated area anywhere in the picture counts, but one odd square in a real photo doesn’t decide it alone.</p>
+    </details>
   )
 }
 

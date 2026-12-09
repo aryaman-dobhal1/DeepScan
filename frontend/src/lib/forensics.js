@@ -1,5 +1,5 @@
 /** Checks that sit beside the detector: stress tests, error level analysis, and the shareable report card. */
-import { analysedRect, capture, formatScore, score, sigmoid, verdictOf } from './engine'
+import { analysedRect, examine, formatScore, verdictOf } from './engine'
 
 const canvas = (w, h) => {
   const c = document.createElement('canvas')
@@ -63,8 +63,7 @@ export async function stressTest(src, w, h, onRow) {
   const rows = []
   for (const v of VARIANTS) {
     const m = await makeVariant(v.key, src, w, h)
-    const [z] = await score([capture(m.el, m.w, m.h)])
-    const p = sigmoid(z)
+    const { p } = await examine(m.el, m.w, m.h)
     const row = { ...v, p, verdict: verdictOf(p), dims: `${m.w} × ${m.h}` }
     rows.push(row)
     onRow?.(rows.slice())
@@ -84,7 +83,7 @@ export async function errorLevel(src, w, h, quality = 0.9) {
   const da = a.getContext('2d').getImageData(0, 0, a.width, a.height)
   const db = bc.getContext('2d').getImageData(0, 0, a.width, a.height).data
   const out = new ImageData(a.width, a.height)
-  //   const diffs = new Float32Array(a.width * a.height)
+  const diffs = new Float32Array(a.width * a.height)
   for (let i = 0, j = 0; i < da.data.length; i += 4, j++) {
     diffs[j] = (Math.abs(da.data[i] - db[i]) + Math.abs(da.data[i + 1] - db[i + 1]) + Math.abs(da.data[i + 2] - db[i + 2])) / 3
   }
@@ -104,8 +103,8 @@ export async function errorLevel(src, w, h, quality = 0.9) {
 }
 
 /** Blur a copy of the analysed square inside a painted mask, the same way the evidence sweep hides areas. */
-export function squareOf(src, w, h, size = 384) {
-  const r = analysedRect(w, h)
+export function squareOf(src, w, h, size = 384, rect = null) {
+  const r = rect || analysedRect(w, h)
   const c = canvas(size, size)
   const ctx = c.getContext('2d')
   ctx.imageSmoothingQuality = 'high'
@@ -114,8 +113,8 @@ export function squareOf(src, w, h, size = 384) {
 }
 
 const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
-const WORD = { ai: 'MADE BY AI', camera: 'CAMERA PHOTO', unclear: 'UNDECIDED' }
-const HEAD = { ai: 'Most likely made by a generator', camera: 'Looks like a real camera photo', unclear: 'The detector can’t call this one' }
+const WORD = { ai: 'MADE BY AI', camera: 'NO AI FOUND', unclear: 'UNDECIDED' }
+const HEAD = { ai: 'Most likely made by a generator', camera: 'No signs of a generator found', unclear: 'The detector can’t call this one' }
 
 function wrap(ctx, text, x, y, max, lh) {
   const words = text.split(' ')
@@ -170,6 +169,6 @@ export async function reportCard({ printCanvas, w, h, p, verdict, reason, name }
   ctx.font = '400 26px "Schibsted Grotesk Variable", system-ui, sans-serif'
   if (reason) y = wrap(ctx, reason, 90, y, 900, 36)
   ctx.fillStyle = '#5b6467'; ctx.font = '400 21px "Schibsted Grotesk Variable", system-ui, sans-serif'
-  wrap(ctx, `Evidence, not proof. Detectors miss some generators and can be fooled by compression and filters. ${name ? `File: ${name}. ` : ''}Checked ${new Date().toLocaleDateString()} with DeepScan, in the browser.`, 90, H - 92, 900, 29)
+  wrap(ctx, `Evidence, not proof. Detectors miss some generators and can be fooled by compression and filters, and this one does not look for ordinary edits. ${name ? `File: ${name}. ` : ''}Checked ${new Date().toLocaleDateString()} with DeepScan, in the browser.`, 90, H - 92, 900, 29)
   return new Promise((res) => c.toBlob(res, 'image/png'))
 }

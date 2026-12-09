@@ -48,6 +48,6 @@ export function sentence(verdict, region, concentrated) {
   if (verdict === 'ai')
     return `Blurring the ${region} lowered the score the most, so that is where the detector found the strongest signs of a generator. ${spread}`
   if (verdict === 'camera')
-    return `Blurring the ${region} raised the score the most, so that area did the most to convince the detector it came from a camera. ${spread}`
+    return `Blurring the ${region} raised the score the most, so that area did the most to convince the detector no generator made it. ${spread}`
   return `The detector is split on this one. The ${region} moved its answer the most, but not far enough either way to call it.`
 }

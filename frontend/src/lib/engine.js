@@ -2,6 +2,8 @@
  * Main-thread side of the detector. Prepares pixels exactly the way the model was trained
  * (shortest edge → 440, centre crop 384) and talks to the worker.
  */
+import { contentRect } from './trim'
+
 export const SIZE = 384
 const RESIZE = 440
 
@@ -61,6 +63,78 @@ export function capture(source, w, h, size = SIZE) {
   ctx.drawImage(source, r.x, r.y, r.s, r.s, 0, 0, size, size)
   return ctx.getImageData(0, 0, size, size).data
 }
+
+/** Any rectangle of a drawable, stretched to size×size RGBA (the model only takes squares). */
+export function captureRect(source, x, y, sw, sh, size = SIZE) {
+  const c = new OffscreenCanvas(size, size)
+  const ctx = c.getContext('2d', { willReadFrequently: true })
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(source, x, y, sw, sh, 0, 0, size, size)
+  return ctx.getImageData(0, 0, size, size).data
+}
+
+/** The picture inside any caption bars or letterboxing, in source pixels. */
+export function findContent(source, w, h) {
+  const k = Math.min(1, 160 / Math.max(w, h))
+  const c = new OffscreenCanvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)))
+  const ctx = c.getContext('2d', { willReadFrequently: true })
+  ctx.drawImage(source, 0, 0, c.width, c.height)
+  const t = contentRect(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height)
+  return { x: t.x * w, y: t.y * h, w: t.w * w, h: t.h * h, trimmed: t.trimmed }
+}
+
+/**
+ * The views DeepScan reads. One centre square misses whatever sits off-centre, and in a meme it is partly
+ * caption bar, so the picture is also read whole and in overlapping squares across its width or height.
+ * Squares can carry an evidence map; the whole-picture view is stretched, so it can't.
+ */
+export function viewsOf(w, h, content = { x: 0, y: 0, w, h }) {
+  const { x: cx, y: cy, w: cw, h: ch } = content
+  const m = Math.min(cw, ch), cs = m * (SIZE / RESIZE)
+  const views = [
+    { key: 'centre', name: 'Centre', x: cx + (cw - cs) / 2, y: cy + (ch - cs) / 2, sw: cs, sh: cs },
+    { key: 'whole', name: 'Whole picture', x: cx, y: cy, sw: cw, sh: ch },
+  ]
+  if (Math.abs(cw - ch) > m * 0.08) {
+    for (const [k, name] of [[0, cw > ch ? 'Left' : 'Top'], [2, cw > ch ? 'Right' : 'Bottom']])
+      views.push({ key: `side${k}`, name, x: cx + ((cw - m) * k) / 2, y: cy + ((ch - m) * k) / 2, sw: m, sh: m })
+  }
+  // Closer squares in each quarter, for detail that is small in a big picture
+  const s = Math.max(Math.min(SIZE, m), m * 0.6)
+  if (s < m * 0.95) {
+    for (const [a, b, name] of [[0, 0, 'Top left'], [1, 0, 'Top right'], [0, 1, 'Bottom left'], [1, 1, 'Bottom right']])
+      views.push({ key: `q${a}${b}`, name: `${name} close-up`, x: cx + (cw - s) * a, y: cy + (ch - s) * b, sw: s, sh: s })
+  }
+  return views.map((v) => ({ ...v, square: Math.abs(v.sw - v.sh) < 1 }))
+}
+
+/**
+ * Read every view and combine them. A generated region anywhere in the picture should be enough to raise the
+ * score, but one odd tile in a real photo shouldn't be, so the score is the mean of the two strongest views.
+ * Evidence is mapped on the strongest square view.
+ *
+ * (A second detector was tried: a SigLIP classifier helped on paper, but its 8-bit ONNX weights give inverted
+ * answers in onnxruntime-web, and the full-precision weights are 343 MB.)
+ */
+export async function examine(source, w, h, { trim = true } = {}) {
+  const content = trim ? findContent(source, w, h) : { x: 0, y: 0, w, h, trimmed: false }
+  const views = viewsOf(w, h, content)
+  const logits = await score(views.map((v) => captureRect(source, v.x, v.y, v.sw, v.sh)))
+  views.forEach((v, i) => { v.logit = logits[i]; v.p = sigmoid(logits[i]) })
+  const logit = topTwo(logits)
+  const focusView = views.filter((v) => v.square).reduce((a, b) => (b.logit > a.logit ? b : a))
+  return {
+    logit, p: sigmoid(logit), views, content,
+    focus: { x: focusView.x, y: focusView.y, s: focusView.sw, key: focusView.key, name: focusView.name },
+  }
+}
+
+/** Mean of the two strongest views: a generated area anywhere counts, one odd square doesn't decide alone. */
+export const topTwo = (logits) => {
+  const top = [...logits].sort((a, b) => b - a)
+  return top.length > 1 ? (top[0] + top[1]) / 2 : top[0]
+}
+
 
 export async function score(images) {
   const { logits } = await call('score', { images })
