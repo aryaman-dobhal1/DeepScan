@@ -55,7 +55,22 @@ export default function Home({ onPick, error, dragging, busy, steps }) {
     return () => { window.removeEventListener('pointermove', move); el.removeEventListener('pointerleave', leave); cancelAnimationFrame(raf) }
   }, [])
 
-  const pickFile = (input) => (e) => e.target.files[0] && onPick({ file: e.target.files[0] })
+  const pickFile = () => (e) => e.target.files.length && onPick({ files: [...e.target.files] })
+
+  // Paste an image (or an image link) anywhere on the table
+  useEffect(() => {
+    const paste = (e) => {
+      if (busy || e.target.closest?.('input, textarea')) return
+      const files = [...(e.clipboardData?.files || [])]
+        .filter((f) => /^(image|video)\//.test(f.type))
+        .map((f) => (/^image\.\w+$/.test(f.name) ? new File([f], 'Pasted image', { type: f.type }) : f))
+      if (files.length) { e.preventDefault(); onPick({ files }); return }
+      const text = e.clipboardData?.getData('text')?.trim()
+      if (text && /^https?:\/\/\S+$/i.test(text)) { e.preventDefault(); openLink(text, onPick) }
+    }
+    window.addEventListener('paste', paste)
+    return () => window.removeEventListener('paste', paste)
+  }, [busy, onPick])
 
   return (
     <main className="home" ref={root}>
@@ -76,10 +91,11 @@ export default function Home({ onPick, error, dragging, busy, steps }) {
             </button>
             <button className="btn" onClick={() => video.current.click()} disabled={busy}>Upload a video</button>
             <Link className="btn" to="/live">Use your camera</Link>
-            <input ref={photo} type="file" accept="image/*" hidden onChange={pickFile(photo)} />
+            <input ref={photo} type="file" accept="image/*" multiple hidden onChange={pickFile(photo)} />
             <input ref={video} type="file" accept="video/*" hidden onChange={pickFile(video)} />
           </div>
           <DropZone onPick={onPick} busy={busy} />
+          <LinkForm onPick={onPick} busy={busy} />
           {error && <p className="notice" role="alert">{error}</p>}
         </div>
 
@@ -137,10 +153,46 @@ function DropZone({ onPick, busy }) {
       onDragLeave={() => setOver(false)}
       onDrop={() => setOver(false)}
     >
-      <button className="linkish" onClick={() => input.current.click()} disabled={busy}>Drop a file here or browse</button>
-      <span className="small quiet">JPG, PNG, WebP, MP4 or WebM. Faces work best. Video is read as 12 still frames.</span>
-      <input ref={input} type="file" accept="image/*,video/*" hidden onChange={(e) => e.target.files[0] && onPick({ file: e.target.files[0] })} />
+      <button className="linkish" onClick={() => input.current.click()} disabled={busy}>Drop files here, paste, or browse</button>
+      <span className="small quiet">JPG, PNG, WebP, MP4 or WebM. Faces work best. Drop several photos to sort them by score. Video is read as 12 still frames.</span>
+      <input ref={input} type="file" accept="image/*,video/*" multiple hidden onChange={(e) => e.target.files.length && onPick({ files: [...e.target.files] })} />
     </div>
+  )
+}
+
+/** Fetch an image from a link. Works when the site allows other pages to read its images (many do, many don’t). */
+async function openLink(url, onPick, setMsg = () => {}) {
+  setMsg('Fetching the image…')
+  try {
+    const res = await fetch(url, { mode: 'cors', credentials: 'omit' })
+    if (!res.ok) throw new Error(`status ${res.status}`)
+    const blob = await res.blob()
+    if (!/^(image|video)\//.test(blob.type)) {
+      setMsg('That link leads to a web page, not an image. Right-click the image itself and copy its address.')
+      return
+    }
+    const name = decodeURIComponent(new URL(url).pathname.split('/').pop() || 'Linked image').slice(0, 80)
+    setMsg('')
+    onPick({ file: new File([blob], name, { type: blob.type }) })
+  } catch {
+    setMsg('That site doesn’t let other pages read its images. Save the image, then drop it here.')
+  }
+}
+
+function LinkForm({ onPick, busy }) {
+  const [url, setUrl] = useState('')
+  const [msg, setMsg] = useState('')
+  return (
+    <form className="link-form" onSubmit={(e) => { e.preventDefault(); if (url.trim()) openLink(url.trim(), onPick, setMsg) }}>
+      <label className="field">
+        <span>Or paste a link to an image</span>
+        <span className="link-row">
+          <input type="url" inputMode="url" placeholder="https://…/photo.jpg" value={url} onChange={(e) => setUrl(e.target.value)} disabled={busy} />
+          <button className="btn" disabled={busy || !url.trim()}>Open</button>
+        </span>
+      </label>
+      {msg && <p className="small" role="status">{msg}</p>}
+    </form>
   )
 }
 
@@ -228,6 +280,9 @@ const FEATURES = [
   { key: 'video', name: 'Video contact sheet', text: 'Twelve frames from across a video, scored one by one and laid out like a strip of film. Pick any frame to put it on the print and explain it.', link: null },
   { key: 'live', name: 'Live camera', text: 'Point your camera at a face, on a screen or in a printed photo, and watch the score move about twice a second.', link: ['/live', 'Open the camera'] },
   { key: 'log', name: 'Case log', text: 'Every examination is kept in this browser with its print, evidence and spectrum. Search it, compare two cases side by side, export it, or clear it.', link: ['/log', 'Open the log'] },
+  { key: 'stress', name: 'Stress test', text: 'Re-save a photo the way social media would, then shrink it and screenshot it, and see whether the verdict survives. Every version is scored for real.', link: null },
+  { key: 'blur', name: 'Blur it yourself', text: 'Paint over any part of the face and watch the score react after each stroke. It is the evidence sweep, done by your own hand.', link: null },
+  { key: 'quiz', name: 'Camera or generator?', text: 'Test your own eye against the detector on a set of prints, then see where you both looked.', link: ['/quiz', 'Take the quiz'] },
   { key: 'private', name: 'Private by design', text: 'There is no server doing the work. The model runs on your device, and closing the tab is enough to forget a photo, unless it is in your case log.', link: ['/about', 'About DeepScan'] },
 ]
 
@@ -297,6 +352,25 @@ function FeatureArt({ k }) {
       <rect x="20" y="20" width="160" height="110" className="fa-dark" />
       <rect x="65" y="30" width="70" height="70" className="fa-live" />
       <polyline points="25,120 50,118 70,121 90,110 110,92 130,88 150,90 175,86" className="fa-trace" />
+    </svg>
+  )
+  if (k === 'stress') return (
+    <svg className="fart" viewBox="0 0 200 150" aria-hidden="true">
+      {[0.97, 0.95, 0.9, 0.62, 0.93].map((v, i) => <g key={i}><rect x="30" y={22 + i * 22} width="140" height="9" className="fa-track" /><rect x="30" y={22 + i * 22} width={140 * v} height="9" className={v > 0.85 ? 'fa-bar' : 'fa-bar amber'} /></g>)}
+    </svg>
+  )
+  if (k === 'blur') return (
+    <svg className="fart" viewBox="0 0 200 150" aria-hidden="true">
+      <rect x="45" y="10" width="110" height="130" className="fa-paper" />
+      <path d="M70 60c18-14 44-12 58 4" className="fa-brush" />
+      <circle cx="128" cy="64" r="13" className="fa-contour" />
+    </svg>
+  )
+  if (k === 'quiz') return (
+    <svg className="fart" viewBox="0 0 200 150" aria-hidden="true">
+      <rect x="28" y="22" width="64" height="80" className="fa-paper" transform="rotate(-6 60 62)" />
+      <rect x="108" y="22" width="64" height="80" className="fa-paper" transform="rotate(5 140 62)" />
+      <text x="60" y="128" textAnchor="middle" className="fa-q">?</text><text x="140" y="128" textAnchor="middle" className="fa-q">?</text>
     </svg>
   )
   if (k === 'log') return (

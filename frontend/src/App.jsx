@@ -12,12 +12,14 @@ const Log = lazy(() => import('./pages/Log'))
 const Compare = lazy(() => import('./pages/Compare'))
 const How = lazy(() => import('./pages/How'))
 const About = lazy(() => import('./pages/About'))
+const Quiz = lazy(() => import('./pages/Quiz'))
 const Atmosphere = lazy(() => import('./components/Atmosphere'))
 
 const LINKS = [
   ['/', 'Examine'],
   ['/live', 'Live camera'],
   ['/log', 'Case log'],
+  ['/quiz', 'Quiz'],
   ['/how', 'How it works'],
   ['/about', 'About'],
 ]
@@ -91,6 +93,7 @@ export default function App() {
             <Route path="/compare" element={<Compare />} />
             <Route path="/how" element={<How />} />
             <Route path="/about" element={<About />} />
+            <Route path="/quiz" element={<Quiz />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>

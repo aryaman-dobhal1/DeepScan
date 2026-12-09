@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import gsap from 'gsap'
 import Spectrum from '../components/Spectrum'
 import Home from '../components/Home'
+import Batch from '../components/Batch'
 import { analysedRect, capture, device, explain, formatScore, loadDetector, score, sigmoid, spectrum, verdictOf } from '../lib/engine'
 import { focus, hotspot, regionName, sentence, supportMap } from '../lib/explain'
 import { MediaError, clock, fileKind, openImage, sampleVideo } from '../lib/media'
@@ -13,6 +14,7 @@ import { setMood } from '../lib/mood'
 // three.js only loads once a print is on the table; it is fetched while the visitor reads the intro
 const loadInspector = () => import('../components/Inspector')
 const Inspector = lazy(loadInspector)
+const Bench = lazy(() => import('../components/Bench'))
 if (typeof window !== 'undefined') (window.requestIdleCallback || setTimeout)(() => loadInspector())
 
 export const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
@@ -51,7 +53,8 @@ function half(a) {
 }
 
 export default function Examine() {
-  const [phase, setPhase] = useState('table') // table | dark | result | error
+  const [phase, setPhase] = useState('table') // table | batch | dark | result | error
+  const [batch, setBatch] = useState(null)
   const [media, setMedia] = useState(null) // { el, w, h, name, kind, frames?, sample?, info?, preset? }
   const [steps, setSteps] = useState({})
   const [sweep, setSweep] = useState(null)
@@ -82,7 +85,15 @@ export default function Examine() {
     fromRect.current = originEl?.getBoundingClientRect() || null
     try {
       let m
-      if (input.sample) {
+      if (input.files?.length > 1) {
+        setBatch(input.files); setPhase('batch'); return
+      }
+      if (input.files) input = { file: input.files[0] }
+      if (input.canvas) {
+        const c = input.canvas
+        m = { kind: 'image', el: c, w: c.width, h: c.height, name: input.name }
+        m.info = await describe(null, c.width, c.height, { name: input.name, type: 'Crop' })
+      } else if (input.sample) {
         m = { ...(await openImage(input.sample.src, 'Sample print')), sample: input.sample }
         m.info = await describe(null, m.w, m.h, { name: 'Sample print', type: 'JPEG' })
       } else {
@@ -110,6 +121,20 @@ export default function Examine() {
       setPhase('table')
     }
   }, [])
+
+  // Shared from another app through the installed app's share sheet (the service worker parks the file)
+  useEffect(() => {
+    if (!new URLSearchParams(location.search).has('shared') || !('caches' in window)) return
+    navigate('/', { replace: true })
+    ;(async () => {
+      const cache = await caches.open('deepscan-share')
+      const res = await cache.match('/shared-file')
+      if (!res) return setError('The shared file didn’t arrive. Try sharing it again, or drop it here.')
+      await cache.delete('/shared-file')
+      const blob = await res.blob()
+      begin({ file: new File([blob], decodeURIComponent(res.headers.get('x-name') || 'Shared%20file'), { type: blob.type }) })
+    })()
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reopen a case from the log: its stored print and evidence go straight back on the table
   useEffect(() => {
@@ -333,8 +358,8 @@ export default function Examine() {
     const over = (e) => e.preventDefault()
     const drop = (e) => {
       e.preventDefault(); depth = 0; setDragging(false)
-      const file = e.dataTransfer.files?.[0]
-      if (file) begin({ file })
+      const files = [...(e.dataTransfer.files || [])]
+      if (files.length) begin({ files })
     }
     window.addEventListener('dragenter', enter); window.addEventListener('dragleave', leave)
     window.addEventListener('dragover', over); window.addEventListener('drop', drop)
@@ -347,6 +372,9 @@ export default function Examine() {
   const shownEl = result?.frames ? result.frames.list[frame].el : media?.el
   const ev = result?.ev[frame] || null
   const view = useMemo(() => result && { verdict: result.verdict, ...(ev || { map: null, support: null, concentrated: false }) }, [result, ev])
+
+  if (phase === 'batch' && batch)
+    return <Batch files={batch} onOpen={(file) => { setBatch(null); begin({ file }) }} onBack={() => { setBatch(null); setPhase('table') }} />
 
   if (phase === 'table' || (!media && phase !== 'error'))
     return <Home onPick={begin} error={error} dragging={dragging} busy={phase === 'dark'} steps={steps} />
@@ -389,7 +417,22 @@ export default function Examine() {
             </div>
           </div>
         )}
-        {phase === 'result' && result && <Findings result={result} ev={ev} frame={frame} media={media} onAgain={reset} />}
+        {phase === 'result' && result && (
+          <Findings result={result} ev={ev} frame={frame} media={media} onAgain={reset}>
+            <Suspense fallback={null}>
+              <Bench
+                source={shownEl || media.el}
+                w={media.w}
+                h={media.h}
+                result={result}
+                ev={ev}
+                name={media.name}
+                printCanvas={insp.current?.element?.querySelector('canvas')}
+                onExamine={(canvas, name) => { reset(); setTimeout(() => begin({ canvas, name }), 0) }}
+              />
+            </Suspense>
+          </Findings>
+        )}
       </aside>
     </main>
   )
@@ -434,7 +477,7 @@ function Darkroom({ media, steps }) {
   )
 }
 
-function Findings({ result, ev, frame, media, onAgain }) {
+function Findings({ result, ev, frame, media, onAgain, children }) {
   const { p, verdict, spectrum: spec, frames, seconds } = result
   const truth = media.sample?.truth
   const reopened = media.reopened
@@ -464,6 +507,8 @@ function Findings({ result, ev, frame, media, onAgain }) {
       {spec?.log && <Spectrum data={spec} />}
 
       {media.info && <FileInfo info={media.info} />}
+
+      {children}
 
       <p className="limits" data-reveal>
         No detector is perfect. This one misses some newer generators and can be thrown off by heavy compression,
