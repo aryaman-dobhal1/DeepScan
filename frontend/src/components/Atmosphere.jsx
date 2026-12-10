@@ -64,7 +64,7 @@ const MOODS = {
   table: { color: '#3b4448', alpha: 0.38, energy: 0.25, attract: 0, blend: NormalBlending },
   dark: { color: '#ff7a55', alpha: 0.75, energy: 0.6, attract: 1, blend: AdditiveBlending },
   ai: { color: '#b8323f', alpha: 0.3, energy: 0.2, attract: 0, blend: NormalBlending },
-  camera: { color: '#2c6b5a', alpha: 0.3, energy: 0.2, attract: 0, blend: NormalBlending },
+  camera: { color: '#5b6467', alpha: 0.3, energy: 0.2, attract: 0, blend: NormalBlending },
   unclear: { color: '#9a6a1d', alpha: 0.3, energy: 0.2, attract: 0, blend: NormalBlending },
 }
 

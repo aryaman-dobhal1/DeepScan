@@ -104,7 +104,7 @@ export default function Quiz() {
                 <p>
                   The detector scored it{' '}
                   {p != null ? <strong style={{ color: INK[verdictOf(p)] }}>{formatScore(p)}</strong> : <em>still reading…</em>}
-                  {p != null && (verdictOf(p) === s.truth ? ', which is right.' : verdictOf(p) === 'unclear' ? ', undecided.' : ', which is wrong.')}
+                  {p != null && (verdictOf(p) === s.truth ? ', which is right.' : verdictOf(p) === 'unclear' ? ', could be AI.' : ', which is wrong.')}
                 </p>
                 <p className="small quiet">{s.credit}</p>
                 <div className="actions">

@@ -13,7 +13,8 @@
  * nothing is uploaded.
  */
 
-import { verdictOf } from './engine'
+
+import { VIT_AI, VIT_MAYBE } from './engine'
 
 const MAX_SCAN = 8 * 1024 * 1024 // metadata sits near the start; very large files are only read this far, plus the tail
 
@@ -140,12 +141,16 @@ export async function readProvenance(file) {
 }
 
 /**
- * The detector's band, adjusted by what the file says about itself. A file that declares it was generated is
- * called generated whatever the pixels say; a file that records editing is never passed as untouched.
+ * Strict verdict policy. DeepScan never gives a clean bill: the best a picture can get is "no traces found".
+ * The bands (engine.VIT_AI, VIT_MAYBE) are set from DeepScan's test set so that none of its real photos, plain or
+ * captioned as memes, is called generated, while as many generated pictures as possible are, or are flagged.
+ *
+ * @returns {{ verdict: 'ai'|'unclear'|'camera', why: string }}  'camera' is shown as "no traces found", never as real.
  */
 export function decide(p, prov) {
-  const model = verdictOf(p)
   if (prov?.verdict === 'generated' || prov?.verdict === 'ai-edit') return { verdict: 'ai', why: prov.verdict }
-  if (prov?.verdict === 'edited' && model === 'camera') return { verdict: 'unclear', why: 'edited' }
-  return { verdict: model, why: 'pixels' }
+  if (p >= VIT_AI) return { verdict: 'ai', why: 'pixels' }
+  if (p >= VIT_MAYBE) return { verdict: 'unclear', why: 'weak' }
+  if (prov?.verdict === 'edited') return { verdict: 'unclear', why: 'edited' }
+  return { verdict: 'camera', why: 'none' }
 }

@@ -77,7 +77,7 @@ export default function How() {
           <div><dt>Model</dt><dd>CommunityForensics DeepfakeDet ViT-S, pinned to one exact revision, compressed to 4-bit weights (about 16 MB).</dd></div>
           <div><dt>Runtime</dt><dd>Transformers.js and ONNX Runtime in a Web Worker, so the page stays responsive. WebGPU when the browser has it, WebAssembly with threads when it doesn’t.</dd></div>
           <div><dt>Preparation</dt><dd>Flat white or black bands at the edges removed, then up to eight views, each scaled to 384 × 384 and normalised the way the model was trained. Score: mean of the two strongest views.</dd></div>
-          <div><dt>Verdict</dt><dd>85 and above: made by AI. 15 and below: no signs of a generator. In between: undecided. Metadata that declares generation or editing overrides a “no signs” result.</dd></div>
+          <div><dt>Verdict</dt><dd>Strict on purpose. 30 and above: made by AI. 5 to 30: could be AI. Below 5: no traces found, which is never shown as proof the picture is real. Metadata that declares generation or editing overrides a low score.</dd></div>
           <div><dt>Evidence</dt><dd>Occlusion sensitivity: 16 blurred positions on a 5 × 5 grid, each scored and compared with the original.</dd></div>
           <div><dt>Spectrum</dt><dd>256 × 256 Fourier transform of the analysed square, with a Hann window and a log scale.</dd></div>
           <div><dt>Video</dt><dd>12 frames spread evenly across the video, each scored; the verdict uses the middle score.</dd></div>
@@ -88,17 +88,18 @@ export default function How() {
       <section className="doc-sec" aria-labelledby="h-limits">
         <h2 id="h-limits">Where it goes wrong</h2>
         <ul className="limits-list">
-          <li>Generators the detector never saw in training can pass with no signs found. That is why a low score never means “genuine”.</li>
+          <li>Generators the detector never saw in training can pass with no traces found, especially after being reposted as memes. That is why a low score never means “genuine”.</li>
           <li>Heavy compression, filters, beauty modes and screenshots change the fine detail the detector reads.</li>
           <li>Photos of a screen add the screen’s own pixel pattern.</li>
           <li>It does not detect ordinary edits. A face or object pasted from one real photo into another, retouching, or a real photo with a false caption all pass. A small generated patch pasted into a real photo is usually missed too.</li>
           <li>It was trained mostly on faces and scenes; drawings, text and diagrams are outside what it knows.</li>
         </ul>
         <p>
-          We tested it on openly licensed images from Wikimedia Commons: 50 from recent generators (Midjourney, ChatGPT, Grok,
-          Nano Banana, Bing), 23 viral AI memes, 38 camera photos, and the same pictures turned into captioned memes. It called 20
-          of the 50 generated images and 11 of the 23 viral memes generated (up from 17 and 7 with a single centre square), and
-          none of the 38 photos, as photos or as memes. The rest were undecided or missed. That is a small test, not a measure of accuracy. Treat every result as evidence, not
+          We tested it on openly licensed images from Wikimedia Commons: 56 from recent generators (Midjourney, ChatGPT, Grok,
+          Nano Banana, Bing), 23 viral AI memes, 38 camera photos, and the same pictures turned into captioned memes. It called 38
+          of the 56 generated images and 15 of the 23 viral memes generated, and flagged a few more as “could be AI”. It called
+          none of the 38 photos generated, though 4 of 76 photo versions were flagged as “could be AI”. Many generated
+          pictures still pass with no traces found, which is why that result never means real. That is a small test, not a measure of accuracy. Treat every result as evidence, not
           proof.
         </p>
         <div className="actions"><Link className="btn primary" to="/">Examine a photo</Link></div>
@@ -111,14 +112,14 @@ function Bands() {
   return (
     <figure className="bands">
       <div className="bands-bar" aria-hidden="true">
-        <span className="b-cam" style={{ width: '15%' }} />
-        <span className="b-mid" style={{ width: '70%' }} />
-        <span className="b-ai" style={{ width: '15%' }} />
+        <span className="b-cam" style={{ width: '5%' }} />
+        <span className="b-mid" style={{ width: '25%' }} />
+        <span className="b-ai" style={{ width: '70%' }} />
       </div>
       <figcaption className="bands-key">
-        <span><strong>0 to 15</strong> no signs of a generator</span>
-        <span><strong>15 to 85</strong> undecided</span>
-        <span><strong>85 to 100</strong> made by AI</span>
+        <span><strong>0 to 5</strong> no traces found (not proof it’s real)</span>
+        <span><strong>5 to 30</strong> could be AI</span>
+        <span><strong>30 to 100</strong> made by AI</span>
       </figcaption>
     </figure>
   )

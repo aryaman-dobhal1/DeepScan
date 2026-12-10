@@ -113,8 +113,8 @@ export function viewsOf(w, h, content = { x: 0, y: 0, w, h }) {
  * score, but one odd tile in a real photo shouldn't be, so the score is the mean of the two strongest views.
  * Evidence is mapped on the strongest square view.
  *
- * (A second detector was tried: a SigLIP classifier helped on paper, but its 8-bit ONNX weights give inverted
- * answers in onnxruntime-web, and the full-precision weights are 343 MB.)
+ * (A second detector, a SigLIP AI-vs-human classifier, was tested and dropped: it called about half of the real test
+ * photos generated in one form or another, flipping when a caption bar was added.)
  */
 export async function examine(source, w, h, { trim = true } = {}) {
   const content = trim ? findContent(source, w, h) : { x: 0, y: 0, w, h, trimmed: false }
@@ -153,10 +153,16 @@ export async function spectrum(source, w, h) {
   return { log, lin }
 }
 
-/** Verdict bands. The model is confident on most images, so the middle band is narrow but real. */
+/**
+ * Verdict bands, deliberately strict: generated pictures that slip past the detector usually score low, not
+ * middling, so a modest score already counts and "camera" only ever means "no traces found", never "real".
+ * Set from DeepScan's test set: no real photo in it scored at or above VIT_MAYBE.
+ */
+export const VIT_AI = 0.3
+export const VIT_MAYBE = 0.05
 export function verdictOf(p) {
-  if (p >= 0.85) return 'ai'
-  if (p <= 0.15) return 'camera'
+  if (p >= VIT_AI) return 'ai'
+  if (p < VIT_MAYBE) return 'camera'
   return 'unclear'
 }
 

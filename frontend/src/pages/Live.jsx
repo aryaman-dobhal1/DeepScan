@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { analysedRect, capture, formatScore, loadDetector, score, sigmoid, verdictOf } from '../lib/engine'
+import { VIT_AI, VIT_MAYBE, analysedRect, capture, formatScore, loadDetector, score, sigmoid, verdictOf } from '../lib/engine'
 
-const WORD = { ai: 'Looks generated', camera: 'No generator traces', unclear: 'Unsure' }
-const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
+const WORD = { ai: 'Looks generated', camera: 'No traces, not verified', unclear: 'Could be AI' }
+const INK = { ai: '#d62839', camera: '#5b6467', unclear: '#b7791f' }
 const WINDOW_MS = 30000
 
 export default function Live() {
@@ -148,7 +148,7 @@ export default function Live() {
           <p className="score"><span className="num">{p == null ? '—' : formatScore(p)}</span><span className="unit">AI score, out of 100</span></p>
           <p className="live-word" style={{ color: v ? INK[v] : undefined }}>{v ? WORD[v] : 'Waiting for frames'}</p>
           <canvas ref={chart} className="live-chart" role="img" aria-label="AI score over the last 30 seconds" />
-          <p className="quiet small">Last 30 seconds. The band marks the undecided zone, 15 to 85.{rate ? ` Reading ${rate.toFixed(1)} frames a second.` : ''}</p>
+          <p className="quiet small">Last 30 seconds. The band marks the could-be-AI zone, 5 to 30.{rate ? ` Reading ${rate.toFixed(1)} frames a second.` : ''}</p>
         </div>
       </section>
     </main>
@@ -165,7 +165,7 @@ function drawChart(c, pts, now) {
   ctx.clearRect(0, 0, w, h)
   const y = (p) => h - 4 - p * (h - 8)
   ctx.fillStyle = 'rgba(183,121,31,0.1)'
-  ctx.fillRect(0, y(0.85), w, y(0.15) - y(0.85))
+  ctx.fillRect(0, y(VIT_AI), w, y(VIT_MAYBE) - y(VIT_AI))
   ctx.strokeStyle = 'rgba(26,30,32,0.18)'; ctx.lineWidth = 1
   ctx.beginPath(); ctx.moveTo(0, y(0.5) + 0.5); ctx.lineTo(w, y(0.5) + 0.5); ctx.stroke()
   if (pts.length < 2) return

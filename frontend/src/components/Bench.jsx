@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { formatScore, score, sigmoid, verdictOf, capture, analysedRect } from '../lib/engine'
+import { VIT_AI, VIT_MAYBE, formatScore, score, sigmoid, verdictOf, capture, analysedRect } from '../lib/engine'
 import { errorLevel, reportCard, squareOf, stressTest } from '../lib/forensics'
 import { cropFace, findFaces } from '../lib/faces'
 
-const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
-const WORD = { ai: 'Made by AI', camera: 'No AI found', unclear: 'Undecided' }
+const INK = { ai: '#d62839', camera: '#5b6467', unclear: '#b7791f' }
+const WORD = { ai: 'Made by AI', camera: 'No traces found', unclear: 'Could be AI' }
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** A sheet of paper laid over the table. */
@@ -237,7 +237,7 @@ function Spark({ values }) {
   const pts = values.map((v, i) => `${(i / (values.length - 1)) * W},${H - 3 - v * (H - 6)}`).join(' ')
   return (
     <svg className="spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="Score after each stroke">
-      <rect x="0" y={H - 3 - 0.85 * (H - 6)} width={W} height={0.7 * (H - 6)} className="tl-band" />
+      <rect x="0" y={H - 3 - VIT_AI * (H - 6)} width={W} height={(VIT_AI - VIT_MAYBE) * (H - 6)} className="tl-band" />
       <polyline points={pts} className="tl-line" />
     </svg>
   )

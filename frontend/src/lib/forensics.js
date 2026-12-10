@@ -112,9 +112,9 @@ export function squareOf(src, w, h, size = 384, rect = null) {
   return c
 }
 
-const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
-const WORD = { ai: 'MADE BY AI', camera: 'NO AI FOUND', unclear: 'UNDECIDED' }
-const HEAD = { ai: 'Most likely made by a generator', camera: 'No signs of a generator found', unclear: 'The detector can’t call this one' }
+const INK = { ai: '#d62839', camera: '#5b6467', unclear: '#b7791f' }
+const WORD = { ai: 'MADE BY AI', camera: 'NO TRACES FOUND', unclear: 'COULD BE AI' }
+const HEAD = { ai: 'Most likely made by a generator', camera: 'No AI traces found. That does not make it real', unclear: 'This could be AI' }
 
 function wrap(ctx, text, x, y, max, lh) {
   const words = text.split(' ')

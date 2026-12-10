@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { clearLog, exportLog, readLog, removeCase } from '../lib/caselog'
 import { formatScore } from '../lib/engine'
 
-const WORD = { ai: 'Made by AI', camera: 'Camera photo', unclear: 'Undecided' }
+const WORD = { ai: 'Made by AI', camera: 'No traces found', unclear: 'Could be AI' }
 const fmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const SORTS = { new: 'Newest first', old: 'Oldest first', high: 'Highest AI score', low: 'Lowest AI score' }
 
@@ -52,7 +52,7 @@ export default function Log() {
       <header className="log-head">
         <h1>Case log</h1>
         <p className="lede">
-          {log.length} {log.length === 1 ? 'case' : 'cases'}, kept only in this browser: {counts.ai} made by AI, {counts.camera} camera, {counts.unclear} undecided.
+          {log.length} {log.length === 1 ? 'case' : 'cases'}, kept only in this browser: {counts.ai} made by AI, {counts.camera} no traces found, {counts.unclear} could be AI.
         </p>
       </header>
 
@@ -66,8 +66,8 @@ export default function Log() {
           <select value={verdict} onChange={(e) => setVerdict(e.target.value)}>
             <option value="all">All verdicts</option>
             <option value="ai">Made by AI</option>
-            <option value="camera">Camera photo</option>
-            <option value="unclear">Undecided</option>
+            <option value="camera">No traces found</option>
+            <option value="unclear">Could be AI</option>
           </select>
         </label>
         <label className="field">

@@ -4,7 +4,7 @@ import gsap from 'gsap'
 import Spectrum from '../components/Spectrum'
 import Home from '../components/Home'
 import Batch from '../components/Batch'
-import { analysedRect, capture, captureRect, device, examine, explain, formatScore, loadDetector, score, sigmoid, spectrum, verdictOf } from '../lib/engine'
+import { VIT_AI, VIT_MAYBE, analysedRect, capture, captureRect, device, examine, explain, formatScore, loadDetector, score, sigmoid, spectrum, verdictOf } from '../lib/engine'
 import { decide, readProvenance } from '../lib/provenance'
 import { focus, hotspot, regionName, sentence, supportMap } from '../lib/explain'
 import { MediaError, clock, fileKind, openImage, sampleVideo } from '../lib/media'
@@ -18,17 +18,18 @@ const Inspector = lazy(loadInspector)
 const Bench = lazy(() => import('../components/Bench'))
 if (typeof window !== 'undefined') (window.requestIdleCallback || setTimeout)(() => loadInspector())
 
-export const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
+export const INK = { ai: '#d62839', camera: '#5b6467', unclear: '#b7791f' }
 const HEADLINE = {
   ai: 'This picture was most likely made by a generator.',
-  camera: 'No signs of a generator found.',
-  unclear: 'The detector can’t call this one.',
+  camera: 'No AI traces found. That doesn’t make it real.',
+  unclear: 'This could be AI. DeepScan can’t rule it out.',
 }
 
 const WHY = {
   generated: 'The file’s own metadata says it was made by a generative AI tool.',
   'ai-edit': 'The file’s own metadata says part of it was made or changed with generative AI.',
   edited: 'The detector found no generator traces, but the file records that it was edited after it was made, so DeepScan won’t call it untouched.',
+  weak: 'The detector found faint signs of a generator, not enough to be sure. Many generated pictures, especially reposted memes, only show this much.',
 }
 const MIN_DARK_MS = 1400
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -232,7 +233,7 @@ export default function Examine() {
         const pOverall = frames ? sigmoid(frames.median) : ex.p
         const { verdict, why } = decide(pOverall, media.provenance)
         const seen = verdictOf(pOverall) // what the pixels alone say; the evidence map describes this, not a metadata override
-        step('read', { state: 'done', ms: performance.now() - tr, detail: `${frames ? `Middle of ${frames.list.length} frames: ` : `${ex.views.length} views read${ex.content.trimmed ? ', caption bars set aside' : ''}. `}AI score ${formatScore(pOverall)}. ${{ ai: 'Looks generated', camera: 'No generator traces', unclear: 'Undecided' }[verdict]}, now finding out why.` })
+        step('read', { state: 'done', ms: performance.now() - tr, detail: `${frames ? `Middle of ${frames.list.length} frames: ` : `${ex.views.length} views read${ex.content.trimmed ? ', caption bars set aside' : ''}. `}AI score ${formatScore(pOverall)}. ${{ ai: 'Looks generated', camera: 'No traces, not verified', unclear: 'Could be AI' }[verdict]}, now finding out why.` })
         gsap.to(u().uDev, { value: 0.18, duration: 0.6 })
         u().uInk.value.set(INK[verdict])
 
@@ -412,7 +413,7 @@ export default function Examine() {
               rect={rect}
               result={phase === 'result' ? view : null}
               sweep={sweep}
-              label={`${media.name}${result ? `, stamped ${result.verdict === 'ai' ? 'made by AI' : result.verdict === 'camera' ? 'no AI found' : 'undecided'}` : ''}`}
+              label={`${media.name}${result ? `, stamped ${result.verdict === 'ai' ? 'made by AI' : result.verdict === 'camera' ? 'no traces found' : 'could be AI'}` : ''}`}
             />
           )}
         </Suspense>
@@ -522,6 +523,7 @@ function Findings({ result, ev, frame, media, onAgain, children }) {
 
       {verdict !== 'ai' && (
         <p className="scope small" data-reveal>
+          {verdict === 'camera' && <><strong>This is not a sign that the picture is real.</strong> </>}
           DeepScan looks for pixels made by an image generator. It does not catch ordinary edits: a face or object cut from one
           real photo into another, retouching, a swapped caption, or a real photo placed in a false context.
           {result.trimmed ? ' Caption bars around the picture were set aside before reading it.' : ''}
@@ -619,7 +621,7 @@ function Timeline({ list, duration, shown, onShow }) {
   const pts = list.map((f) => `${x(f.t).toFixed(1)},${y(f.p).toFixed(1)}`).join(' ')
   return (
     <svg className="timeline" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="AI score of each sampled frame across the video">
-      <rect x="0" y={y(0.85)} width={W} height={y(0.15) - y(0.85)} className="tl-band" />
+      <rect x="0" y={y(VIT_AI)} width={W} height={y(VIT_MAYBE) - y(VIT_AI)} className="tl-band" />
       <line x1="0" x2={W} y1={y(0.5)} y2={y(0.5)} className="tl-mid" />
       <polyline points={pts} className="tl-line" />
       {list.map((f, i) => (

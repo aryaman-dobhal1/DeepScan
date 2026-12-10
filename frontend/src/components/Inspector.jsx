@@ -3,8 +3,8 @@ import Print from './Print'
 import GreaseRing from './GreaseRing'
 import Stamp from './Stamp'
 
-export const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
-const STAMP = { ai: 'Made by AI', camera: 'No AI found', unclear: 'Undecided' }
+export const INK = { ai: '#d62839', camera: '#5b6467', unclear: '#b7791f' }
+const STAMP = { ai: 'Made by AI', camera: 'No traces found', unclear: 'Could be AI' }
 const MAX_ZOOM = 8
 
 /**

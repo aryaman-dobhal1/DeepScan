@@ -3,8 +3,8 @@ import { examine, formatScore, loadDetector } from '../lib/engine'
 import { decide, readProvenance } from '../lib/provenance'
 import { fileKind, openImage } from '../lib/media'
 
-const INK = { ai: '#d62839', camera: '#1e6b57', unclear: '#b7791f' }
-const WORD = { ai: 'Made by AI', camera: 'No AI found', unclear: 'Undecided' }
+const INK = { ai: '#d62839', camera: '#5b6467', unclear: '#b7791f' }
+const WORD = { ai: 'Made by AI', camera: 'No traces found', unclear: 'Could be AI' }
 const MAX = 40
 
 /** Many photos at once: a quick read of each, laid out as a contact sheet, highest score first. */
@@ -61,7 +61,7 @@ export default function Batch({ files, onOpen, onBack }) {
           {files.length > MAX && ` Only the first ${MAX} are read.`}
         </p>
         <p className="batch-tally" aria-live="polite">
-          {status ? <span className="quiet">{status}…</span> : <><strong style={{ color: INK.ai }}>{n.ai}</strong> made by AI, <strong style={{ color: INK.camera }}>{n.camera}</strong> no AI found, <strong style={{ color: INK.unclear }}>{n.unclear}</strong> undecided</>}
+          {status ? <span className="quiet">{status}…</span> : <><strong style={{ color: INK.ai }}>{n.ai}</strong> made by AI, <strong style={{ color: INK.camera }}>{n.camera}</strong> no traces found, <strong style={{ color: INK.unclear }}>{n.unclear}</strong> could be AI</>}
         </p>
         <div className="actions">
           <div className="seg" role="radiogroup" aria-label="Order">

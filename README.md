@@ -54,7 +54,7 @@ on request: MediaPipe face finder (WASM, loaded only when used) · ELA · stress
 
 - **Detector:** [CommunityForensics ViT-S](https://huggingface.co/buildborderless/CommunityForensics-DeepfakeDet-ViT) ([CVPR 2025](https://huggingface.co/papers/2411.04125)), trained on 2.7M images from 4,803 generators. It is pinned to a specific revision, and its preprocessing (CLIP normalisation, 440 → 384 centre crop) is reproduced exactly in the browser.
 - **Several views, not one crop:** flat white or black caption bars are trimmed first, then the ViT reads the centre, the whole picture, both ends and four close-ups. Its score is the mean of its two strongest views, so a generated area off-centre still counts.
-- **Provenance:** C2PA Content Credentials, the IPTC `trainedAlgorithmicMedia` source type, Stable Diffusion prompt chunks and editor software tags are read from the file's bytes. A file that declares generation is called generated; one that records editing is never shown as "no signs found".
+- **Provenance:** C2PA Content Credentials, the IPTC `trainedAlgorithmicMedia` source type, Stable Diffusion prompt chunks and editor software tags are read from the file's bytes. A file that declares generation is called generated; one that records editing is never shown as "no traces found".
 - **Why occlusion rather than Grad-CAM:** gradients aren't available from an ONNX model in the browser. Occlusion sensitivity is model-agnostic and honest: it measures what actually happens to the score when a region is hidden. It also makes the scanning animation the real computation rather than decoration.
 - **60fps while the model runs:** inference, blurring and the FFT all happen in a Web Worker. Cross-origin isolation headers enable multi-threaded WASM on CPUs.
 - **Small first load:** the homepage ships at about 137 KB gzipped (JS and CSS). three.js, the 16 MB model and the 11 MB face finder load only when they are needed, and the model is cached after the first visit.
@@ -71,18 +71,21 @@ npm run build      # static site in dist/ (also copies the face finder's WASM), 
 
 ## Accuracy and limits
 
-Tested on openly licensed Wikimedia Commons images, at the thresholds the app uses (85+ AI, 15 or below no signs):
+DeepScan is strict on purpose. 30 and above: made by AI. 5 to 30: could be AI. Below 5: "no traces found", shown in grey and never as proof the picture is real. Metadata that declares generation or editing overrides the score.
 
-| Set | Before (centre crop only): AI / no signs / undecided | Now (trimmed, eight views) |
+Tested on openly licensed Wikimedia Commons images (cells: called AI / could be AI / no traces found):
+
+| Set | Before (centre crop, 85/15 bands) | Now (trimmed, eight views, 30/5 bands) |
 |---|---|---|
-| 50 images from recent generators | 17 / 25 / 8 | 20 / 14 / 16 |
-| 23 viral AI memes | 7 / 12 / 4 | 11 / 7 / 5 |
-| 19 AI images given meme captions | 2 / 14 / 3 | 7 / 7 / 5 |
-| 38 camera photos | 0 / 38 / 0 | 0 / 38 / 0 |
-| 38 camera photos given meme captions | 0 / 38 / 0 | 0 / 38 / 0 |
-| 38 camera photos with a generated patch pasted in | 0 / 38 / 0 | 1 / 36 / 1 |
+| 56 images from recent generators | 24 / 16 / 16 | 38 / 6 / 12 |
+| The same 56 as captioned memes | 11 / 11 / 34 | 21 / 7 / 28 |
+| 23 viral AI memes | 11 / 5 / 7 | 15 / 3 / 5 |
+| 38 camera photos | 0 / 0 / 38 | 0 / 3 / 35 |
+| The same 38 as captioned memes | 0 / 0 / 38 | 0 / 1 / 37 |
 
-It is a small test, not a benchmark. Many images from recent generators still get through: the model doesn't know them, especially after re-saving. A SigLIP second detector caught more of them in testing, but its 8-bit ONNX weights give wrong answers in onnxruntime-web and the full-precision file is 343 MB, so it isn't used. DeepScan detects generated pixels. It does not detect ordinary edits (cut-and-paste between real photos, retouching, false captions), and it mostly misses small generated patches pasted into real photos. So a low score reads "no signs of a generator", never "genuine". The stress test shows how a verdict holds up under compression and resizing.
+It is a small test, not a benchmark. The detector still misses many pictures from recent generators, especially once they have been re-saved as memes: those score near zero, so no threshold catches them, and DeepScan can only report "no traces found". A second detector (a SigLIP AI-vs-human classifier) was tried and dropped, because it called about half of the real photos generated in one form or another.
+
+DeepScan detects generated pixels. It does not detect ordinary edits (cut-and-paste between real photos, retouching, false captions) or most AI retouching of a real photo, unless the file's metadata records it. The stress test shows how a verdict holds up under compression and resizing.
 
 ## Optional API server
 
